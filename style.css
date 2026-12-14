@@ -169,12 +169,13 @@ select { max-width: 100%; }
 #sheet, #keys { display: block; }
 #sheet g[data-i] { cursor: pointer; }
 #keys g[data-m] { cursor: pointer; }
-#keys g.has .wk { fill: var(--accent-soft); }
-#keys g.has .bk { fill: var(--accent); }
-#keys g.sel .wk { stroke: var(--ink); stroke-width: 2.5; }
-#keys g.sel .bk { stroke: var(--ink); stroke-width: 2; }
-#keys g.playing .wk { fill: var(--rec); }
-#keys g.playing .bk { fill: var(--rec); }
+/* the piano keeps a real piano's colours in light and dark mode alike, so its keys and names stay readable (GREV SCAT P5) */
+#keys g.has .wk { fill: #dce8e3; }
+#keys g.has .bk { fill: #2e5e4e; }
+#keys g.sel .wk { stroke: #1f2a26; stroke-width: 2.5; }
+#keys g.sel .bk { stroke: #6fb39a; stroke-width: 2; }
+#keys g.playing .wk { fill: #c8322f; }
+#keys g.playing .bk { fill: #c8322f; }
 .chord-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .fs-track { display: grid; gap: 6px; margin: 10px 0; }
 .fs-row input[type=number] { width: 5.5em; }
@@ -395,3 +396,12 @@ dialog:not([open]) { display: none; }
 .sw-chips button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 /* the "Fast runs and ornaments" box is easy to hit on a phone */
 #ornaments { width: 22px; height: 22px; vertical-align: middle; margin: 0 6px 0 0; }
+/* touch screens: every button at least 44 px tall (GREV SCAT P13) */
+@media (pointer: coarse) {
+  .notice button, .update button, .notebar button, .set-items .buttons button,
+  .rescue .item .buttons button, .rescue .item .buttons .button { min-height: 44px; }
+}
+@media (pointer: coarse) and (min-width: 561px) { .nav button { min-height: 44px; } }
+/* read by screen readers, not shown */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pstop { margin-top: 12px; justify-content: flex-end; }

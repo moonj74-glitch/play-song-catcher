@@ -394,6 +394,7 @@
   }
 
   /* ================= tuner ================= */
+  const say = { key: '', at: 0 }; // what the screen reader was last told (see sayReading)
   const tun = { on: false, stream: null, src: null, an: null, timer: 0, target: null, tuning: 'standard', steady: new T.Steady(), buf: null };
   function showTuner() {
     C.show('tuner');
@@ -451,11 +452,24 @@
     tun.on = false; tun.stream = null; tun.src = null; tun.an = null;
     if (was && !C.rec.active) C.audioSession('playback');
     $('#tStart').disabled = false; $('#tStop').disabled = true;
+    say.key = ''; say.at = 0;
     renderReading(null);
+  }
+  // Screen readers hear the tuner only when the note changes or it first reaches "in tune", at most once a
+  // second, instead of every reading (about 16 a second). (GREV SCAT P6)
+  function sayReading(s) {
+    const box = $('#tSay'); if (!box) return;
+    if (!s) return; // a moment of silence between plucks says nothing new
+    const key = s.name + s.octave + (s.inTune ? ' in tune' : '');
+    const now = performance.now();
+    if (key === say.key || now - say.at < 1000) return;
+    say.key = key; say.at = now;
+    box.textContent = s.name + s.octave + (s.inTune ? ', in tune' : s.direction === 'tune up' ? ', too low' : ', too high');
   }
   function renderReading(s, listening) {
     const note = $('#tNote'), cents = $('#tCents'), hint = $('#tHint'), needle = $('#tNeedle'), disp = $('#tDisplay');
     disp.classList.toggle('in-tune', !!(s && s.inTune));
+    sayReading(s);
     if (!s) {
       note.textContent = '–'; cents.textContent = ''; needle.style.transform = 'rotate(0deg)'; needle.classList.add('idle');
       hint.textContent = listening || tun.on ? 'Play one string.' : 'Tap Start and play one string.';
@@ -508,7 +522,7 @@
     $('#mInfo').textContent = `${bpm} beats per minute${sub > 1 ? (sub === 2 ? ', with eighth notes' : ', with triplets') : ''} · ${tempoWord(bpm)}.`;
   }
   // the usual Italian name for a tempo, as printed on sheet music
-  const tempoWord = (b) => (b < 60 ? 'largo (slow)' : b < 76 ? 'adagio (slow)' : b < 108 ? 'andante to moderato (walking pace)' : b < 120 ? 'moderato' : b < 156 ? 'allegro (lively)' : 'presto (fast)');
+  const tempoWord = (b) => (b < 60 ? 'largo (slow)' : b < 76 ? 'adagio (slow)' : b < 108 ? 'andante to moderato (walking pace)' : b < 120 ? 'moderato' : b < 168 ? 'allegro (lively)' : 'presto (fast)'); // presto starts about 168 (GREV SCAT P17)
   function stopMetronome() { clearInterval(met.timer); met.timer = 0; met.on = false; document.querySelectorAll('#mLights .met-light').forEach((x) => x.classList.remove('lit')); }
 
   /* ================= wiring ================= */

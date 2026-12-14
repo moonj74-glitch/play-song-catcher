@@ -120,7 +120,7 @@
     <canvas id="recTrace" class="rec-trace" aria-hidden="true"></canvas>
     <p class="muted small">The line follows the pitch you are singing, as a guide while you sing. The notes are found again carefully after you stop.</p>
     <button id="btnStop" class="big stop">Stop and save</button>
-    <p class="muted small">Keep this screen open. Everything is saved every second, so if the recording is interrupted, what was captured up to that moment is kept.</p>
+    <p class="muted small">Keep this screen open. Everything is saved every half second, so if the recording is interrupted, what was captured up to that moment is kept.</p>
   </div>
 </main>
 
@@ -243,8 +243,8 @@
     <p id="octaveWhy" class="muted small" hidden></p>
     <div id="fitBox" class="fit-box" hidden><p id="fitSay"></p><button id="btnFit" class="primary">Fit melody to guitar</button></div>
     <p id="tabNote" class="muted small"></p>
-    <div class="tab-scroll" id="tabScroll"><svg id="tab"></svg></div>
-    <div class="fret-scroll" id="fretScroll"><svg id="fret"></svg></div>
+    <div class="tab-scroll" id="tabScroll"><svg id="tab" role="img" aria-label="Guitar tab"></svg></div>
+    <div class="fret-scroll" id="fretScroll"><svg id="fret" role="img" aria-label="Fretboard"></svg></div>
     <p id="fretSay" class="small" hidden></p>
     <p id="fretNote" class="muted small"></p>
     <p id="noteText" class="note-text mono"></p>
@@ -508,12 +508,13 @@
       <label class="inline">Tuning<select id="tTuning"></select></label>
     </div>
     <div id="tStrings" class="tuner-strings" role="group" aria-label="String"></div>
-    <div id="tDisplay" class="tuner-display" aria-live="polite">
+    <div id="tDisplay" class="tuner-display">
       <div id="tNote" class="tuner-note">–</div>
       <svg id="tGauge" class="tuner-gauge" viewBox="0 0 240 132" aria-hidden="true"><path class="tg-zone tg-far" d="M36.9 74.0 A96 96 0 0 1 81.0 34.3"/><path class="tg-zone tg-near" d="M81.0 34.3 A96 96 0 0 1 110.0 26.5"/><path class="tg-zone tg-in" d="M110.0 26.5 A96 96 0 0 1 130.0 26.5"/><path class="tg-zone tg-near" d="M130.0 26.5 A96 96 0 0 1 159.0 34.3"/><path class="tg-zone tg-far" d="M159.0 34.3 A96 96 0 0 1 203.1 74.0"/><g class="tg-ticks"><line x1="31.7" y1="71.0" x2="23.0" y2="66.0" stroke-width="2"/><line x1="37.5" y1="62.0" x2="33.4" y2="59.1" stroke-width="1"/><line x1="44.2" y1="53.7" x2="40.5" y2="50.4" stroke-width="1"/><line x1="51.7" y1="46.2" x2="48.4" y2="42.5" stroke-width="1"/><line x1="60.0" y1="39.5" x2="57.1" y2="35.4" stroke-width="1"/><line x1="69.0" y1="33.7" x2="64.0" y2="25.0" stroke-width="2"/><line x1="78.5" y1="28.8" x2="76.5" y2="24.3" stroke-width="1"/><line x1="88.5" y1="25.0" x2="86.9" y2="20.2" stroke-width="1"/><line x1="98.8" y1="22.2" x2="97.8" y2="17.3" stroke-width="1"/><line x1="109.3" y1="20.6" x2="108.8" y2="15.6" stroke-width="1"/><line x1="120.0" y1="20.0" x2="120.0" y2="10.0" stroke-width="2"/><line x1="130.7" y1="20.6" x2="131.2" y2="15.6" stroke-width="1"/><line x1="141.2" y1="22.2" x2="142.2" y2="17.3" stroke-width="1"/><line x1="151.5" y1="25.0" x2="153.1" y2="20.2" stroke-width="1"/><line x1="161.5" y1="28.8" x2="163.5" y2="24.3" stroke-width="1"/><line x1="171.0" y1="33.7" x2="176.0" y2="25.0" stroke-width="2"/><line x1="180.0" y1="39.5" x2="182.9" y2="35.4" stroke-width="1"/><line x1="188.3" y1="46.2" x2="191.6" y2="42.5" stroke-width="1"/><line x1="195.8" y1="53.7" x2="199.5" y2="50.4" stroke-width="1"/><line x1="202.5" y1="62.0" x2="206.6" y2="59.1" stroke-width="1"/><line x1="208.3" y1="71.0" x2="217.0" y2="66.0" stroke-width="2"/></g><g class="tg-labels"><text x="14.3" y="64.0">−50</text><text x="59.0" y="19.3">−25</text><text x="120.0" y="3.0">0</text><text x="181.0" y="19.3">+25</text><text x="225.7" y="64.0">+50</text></g><g id="tNeedle" class="tuner-needle idle"><line x1="120" y1="122" x2="120" y2="34"/><circle cx="120" cy="122" r="7"/></g></svg>
       <div id="tCents" class="tuner-cents"></div>
       <div id="tHint" class="tuner-hint">Tap Start and play one string.</div>
     </div>
+    <p id="tSay" class="sr-only" aria-live="polite"></p>
     <div class="buttons"><button id="tStart" class="primary">Start</button><button id="tStop">Stop</button></div>
     <p class="muted small">The tuner uses the microphone only while it is on, and lets go of it when you stop, leave this screen, or switch apps. It cannot run during a recording.</p>
   </section>

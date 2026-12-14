@@ -1930,13 +1930,13 @@
       const blackAt = {};
       for (let m = lo; m <= hi; m++) {
         if (NATURAL.includes(m % 12)) {
-          ks += `<g data-m="${m}"><rect class="wk" x="${wx}" y="2" width="${kw - 1}" height="${bh}" fill="#fff" stroke="${line}"/><text x="${wx + kw / 2}" y="${bh - 4}" font-size="${kw > 26 ? 9 : 8}" text-anchor="middle" fill="${muted}">${SC.midiName(m)}</text></g>`;
+          ks += `<g data-m="${m}"><rect class="wk" x="${wx}" y="2" width="${kw - 1}" height="${bh}" fill="#fff" stroke="${line}"/><text x="${wx + kw / 2}" y="${bh - 4}" font-size="${kw > 26 ? 9 : 8}" text-anchor="middle" fill="#4a524e">${SC.midiName(m)}</text></g>`;
           wx += kw;
         } else blackAt[m] = wx; // a black key sits on the boundary at the start of the next white key
       }
       for (let m = lo; m <= hi; m++) if (!NATURAL.includes(m % 12)) {
         const x = blackAt[m] - kw * 0.31;
-        ks += `<g data-m="${m}"><rect class="bk" x="${x.toFixed(1)}" y="2" width="${(kw * 0.62).toFixed(1)}" height="${(bh * 0.62).toFixed(1)}" rx="2" fill="${ink}"/></g>`;
+        ks += `<g data-m="${m}"><rect class="bk" x="${x.toFixed(1)}" y="2" width="${(kw * 0.62).toFixed(1)}" height="${(bh * 0.62).toFixed(1)}" rx="2" fill="#1f2a26"/></g>`; // a real piano's colours in light and dark mode alike (GREV SCAT P5)
       }
       keys.innerHTML = ks;
       keysSig = [lo, hi].join('|');
@@ -2048,6 +2048,9 @@
     }
     // notes
     const acc = css('--accent'), chk = css('--checked');
+    // note names on the notes: the theme's text-on-accent colour; a faint (unsure) note shows more of the grid
+    // through it, so its name uses the ordinary text colour instead (readable in light and dark mode; GREV SCAT P14)
+    const aInk = css('--accent-ink') || '#fff', faintInk = css('--ink') || '#1f2a26';
     for (const n of cur.idea.notes) {
       const x = n.start * zoom(), nw = Math.max(3, (n.end - n.start) * zoom()), y = yOf(n.midi) - ROW / 2 + 1;
       if (x + nw < x0 - 4 || x > x1 + 4) continue;
@@ -2062,7 +2065,7 @@
       g.fillStyle = sheen; roundRect(g, x, y, nw, ROW - 2, 4); g.fill();
       g.globalAlpha = 1;
       if (cur.sel === n.id) { g.strokeStyle = css('--ink'); g.lineWidth = 2.5; roundRect(g, x - 1, y - 1, nw + 2, ROW, 5); g.stroke(); }
-      if (nw > 26) { g.fillStyle = '#fff'; g.font = '600 10px system-ui, sans-serif'; g.fillText(SC.midiName(n.midi), x + 4, y + ROW - 5); }
+      if (nw > 26) { g.fillStyle = !n.edited && n.conf < 0.6 ? faintInk : aInk; g.font = '600 10px system-ui, sans-serif'; g.fillText(SC.midiName(n.midi), x + 4, y + ROW - 5); }
     }
     // the chord of each bar, in a small tag at the top
     if (bars && bars.bpm) {
@@ -2071,7 +2074,7 @@
         const x = sg.start * zoom(), wTag = g.measureText(sg.chord).width + 10;
         if (x + wTag < x0 || x > x1) return;
         g.fillStyle = sg.picked ? chk : acc; g.globalAlpha = 0.9; roundRect(g, x + 3, 3, wTag, 16, 8); g.fill(); g.globalAlpha = 1;
-        g.fillStyle = '#fff'; g.fillText(sg.chord, x + 8, 15);
+        g.fillStyle = aInk; g.fillText(sg.chord, x + 8, 15);
         if (chordOpts.per !== 'half' || i % 2 === 0) { g.font = '9px system-ui, sans-serif'; g.fillStyle = css('--muted'); g.fillText(String(chordOpts.per === 'half' ? i / 2 + 1 : i + 1), x + 4, h - 4); g.font = '700 11px system-ui, sans-serif'; }
       });
     }
@@ -2236,10 +2239,27 @@
     }
     svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.innerHTML = s;
+    svg.setAttribute('aria-label', tabSummary(notes, frets)); // screen readers get a short summary (GREV SCAT P9)
     tabState = { xs, frets };
     renderFret(frets, k, g);
     $('#noteText').textContent = notes.length ? 'Notes: ' + notes.map((n) => SC.midiName(n.midi)).join(' ') : '';
     renderTabFocus();
+  }
+  // A short spoken summary of the tab, e.g. "Guitar tab, 24 notes, frets 0 to 7, mostly on strings 2 and 3".
+  function tabSummary(notes, frets) {
+    if (!notes.length) return 'Guitar tab, no notes yet';
+    const placed = frets.filter(Boolean), out = frets.length - placed.length;
+    let t = `Guitar tab, ${plural(notes.length, 'note')}`;
+    if (placed.length) {
+      const fs = placed.map((p) => p.f);
+      t += `, frets ${Math.min(...fs)} to ${Math.max(...fs)}`;
+      const count = {};
+      placed.forEach((p) => { const n = 6 - p.s; count[n] = (count[n] || 0) + 1; }); // string 1 is the high E
+      const top = Object.keys(count).sort((a, b) => count[b] - count[a] || a - b).slice(0, 2).map(Number).sort((a, b) => a - b);
+      t += top.length > 1 ? `, mostly on strings ${top[0]} and ${top[1]}` : `, all on string ${top[0]}`;
+    }
+    if (out) t += `, ${plural(out, 'note')} out of the guitar's reach (shown as ?)`;
+    return t;
   }
   // Scrolls a strip sideways so x is in view, only when what it should show has changed (so it never
   // fights the user scrolling it by hand).
@@ -2299,6 +2319,7 @@
     s += '<g id="fretFocus"></g>';
     svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.innerHTML = s;
+    svg.setAttribute('aria-label', `Fretboard${capo ? `, capo on fret ${capo}` : ''}, ${used.size ? plural(used.size, 'position') + ' used by the melody' : 'no positions used yet'}`); // (GREV SCAT P9)
     fretGeom = { fx, top, gap, checked, accent, frets, k, g, below: 18, above: nut + fw * frets_n + 22, rec: css('--rec') };
     $('#fretNote').textContent = `Fretboard in ${g.id === 'standard' ? 'standard tuning' : g.label}${capo ? `, capo on fret ${capo} (the tab counts frets from the capo)` : ''}, frets 0–${SC.MAX_FRET} (a full ${SC.MAX_FRET}-fret neck). ` + FRET_BOARD;
   }

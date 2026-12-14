@@ -1703,20 +1703,29 @@
     if (cur.undo.length > 150) cur.undo.shift();
     cur.redo = [];
   }
+  // An edit is stored 350 ms after it is made. Leaving the page (switching apps, locking the phone) stores it at once
+  // (see "leaving" below); closing the tab or reloading in that moment also asks the browser to hold the page, so a
+  // fresh correction is not lost. The warning is on only while an edit is waiting to be stored. (GREV SCAT Z.ai 4)
+  let editSerial = 0;
+  function warnEdits(e) { if (cur && editSerial) { saveNow(); e.preventDefault(); e.returnValue = ''; } }
   function changed() {
     cur.idea.updatedAt = Date.now();
     renderSaveState('saving');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 350);
+    if (!editSerial) window.addEventListener('beforeunload', warnEdits);
+    editSerial++;
   }
   async function saveNow() {
     clearTimeout(saveTimer);
     const editor = cur;
-    if (!editor) return false;
+    if (!editor) { editSerial = 0; window.removeEventListener('beforeunload', warnEdits); return false; }
+    const serial = editSerial;
     try {
       editor.idea.view.scroll = $('#rollScroll').scrollLeft;
       await store.put('ideas', editor.idea);
       if (cur === editor) renderSaveState('saved');
+      if (editSerial === serial) { editSerial = 0; window.removeEventListener('beforeunload', warnEdits); }
       return true;
     } catch (e) {
       if (cur === editor) renderSaveState('error');

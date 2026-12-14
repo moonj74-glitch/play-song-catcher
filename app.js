@@ -70,6 +70,13 @@
     range: (s, lo, hi) => req(db.transaction(s).objectStore(s).getAll(IDBKeyRange.bound(lo, hi))),
     rangeKeys: (s, lo, hi) => req(db.transaction(s).objectStore(s).getAllKeys(IDBKeyRange.bound(lo, hi))),
     keys: (s) => req(db.transaction(s).objectStore(s).getAllKeys()),
+    // adds up the sizes in a range one record at a time, so a long recording is never all in memory at once
+    rangeBytes: (s, lo, hi) => new Promise((res, rej) => {
+      let n = 0;
+      const r = db.transaction(s).objectStore(s).openCursor(IDBKeyRange.bound(lo, hi));
+      r.onsuccess = () => { const c = r.result; if (!c) { res(n); return; } const v = c.value; n += v && v.byteLength ? v.byteLength : 0; c.continue(); };
+      r.onerror = () => rej(r.error);
+    }),
   };
 
   async function askPersistence() {
@@ -645,8 +652,7 @@
     box.innerHTML = '';
     for (const s of sessions) {
       const keys = await store.rangeKeys('chunks', s.id + '|', s.id + '|~');
-      const vals = await store.range('chunks', s.id + '|', s.id + '|~');
-      const secs = vals.reduce((a, v) => a + v.byteLength / 2, 0) / (s.sampleRate || 48000);
+      const secs = (await store.rangeBytes('chunks', s.id + '|', s.id + '|~')) / 2 / (s.sampleRate || 48000); // (GREV SCAT P15)
       const div = document.createElement('div');
       div.style.flex = '1 1 300px';
       div.textContent = `An unfinished recording from ${fmtDate(s.startedAt)} was found (${fmtClock(secs)} stored on this device).`;
@@ -1560,12 +1566,21 @@
   /* Full song (prototype): an isolated vocal, its instrumental and a chord track, all worked out from the stored
      recording, which is only read. The chord track is editable here and kept by copying it (like the suggestions). */
   let fsTrack = { id: null, segs: [] };
+  // Splitting a long stereo song needs several full-length copies of it in memory at once. iPhone Safari (and
+  // other phones with little memory) can reload the page without a word when that runs out, so on those the
+  // split is kept to about 4 minutes. Not yet measured on a real iPhone. (GREV SCAT P8)
+  const FS_PHONE_MAX = 240;
+  const fsLowMemory = () => { try { return isIOS || (navigator.deviceMemory > 0 && navigator.deviceMemory < 4); } catch (e) { return false; } };
+  const fsTooLong = (secs) => fsLowMemory() && secs > FS_PHONE_MAX + 0.5;
+  const FS_PHONE_MSG = 'On this device, Full song works on recordings up to about 4 minutes; a longer one can run out of memory and reload the page. The recording is unchanged. “Keep part as a new idea” can make a shorter stretch of it to split.';
   const fsCurrent = (editor) => cur === editor && core.view === 'edit';
   // A long song takes a while. Only the editor that started the work may show its results.
   async function fsSplit(editor, what) {
     const a = await decodeAudio(editor.idea.id);
     if (!fsCurrent(editor)) throw new Error('Analysis cancelled');
     if (a.ch.length < 2) return { mono: true, mix: a.mono, sr: a.sr };
+    if (fsTooLong(a.duration)) throw new Error('fs-phone-limit');
+    a.mono = null; // the split works from the two channels; let the mixed copy go now
     const s = await SC.splitCentre(a.ch[0], a.ch[1], a.sr, {
       shouldCancel: () => !fsCurrent(editor),
       onProgress: (p) => { if (fsCurrent(editor)) $('#fsInfo').textContent = what + ': ' + Math.round(p * 100) + ' %'; }
@@ -1579,7 +1594,8 @@
     let s;
     try { s = await fsSplit(editor, part === 'vocal' ? 'Making the isolated vocal' : 'Making the instrumental'); }
     catch (e) {
-      if (fsCurrent(editor) && !/cancelled/.test(e && e.message)) notice('This recording could not be read on this device (' + (e && e.message === 'audio-limit' ? 'it is too long to decode here' : errName(e)) + '). It is unchanged.', true);
+      if (fsCurrent(editor) && e && e.message === 'fs-phone-limit') notice(FS_PHONE_MSG, true);
+      else if (fsCurrent(editor) && !/cancelled/.test(e && e.message)) notice('This recording could not be read on this device (' + (e && e.message === 'audio-limit' ? 'it is too long to decode here' : errName(e)) + '). It is unchanged.', true);
       return;
     } finally { editor.fsBusy = false; }
     if (!fsCurrent(editor)) return;
@@ -1649,9 +1665,12 @@
       const a = await decodeAudio(idea.id);
       if (!current()) return;
       if (idea.vocalFocus === true && a.ch.length < 2) notice('This recording is mono (one channel), so the notes were found in the whole mix: it cannot be split.');
-      const src = idea.vocalFocus === true && a.ch.length === 2 ? await SC.centreFocus(a.ch[0], a.ch[1], { sr: a.sr, preserveRhythm: true, shouldCancel: () => !current(), onProgress: (p) => { if (current()) $('#pfill').style.width = Math.round(p * 100) + '%'; } }) : a.mono; // (Full song, prototype; the bar then starts again for the notes)
+      const focusTooLong = idea.vocalFocus === true && a.ch.length === 2 && fsTooLong(a.duration);
+      if (focusTooLong) notice('On this device, the isolated vocal works on recordings up to about 4 minutes, so the notes were found in the whole mix (a longer split can run out of memory and reload the page). The recording is unchanged.', true);
+      const src = idea.vocalFocus === true && a.ch.length === 2 && !focusTooLong ? await SC.centreFocus(a.ch[0], a.ch[1], { sr: a.sr, preserveRhythm: true, shouldCancel: () => !current(), onProgress: (p) => { if (current()) setProgress(p); } }) : a.mono; // (Full song, prototype; the bar then starts again for the notes)
       if (!current()) return;
-      const r = await SC.analyze(src, a.sr, { sensitivity: +idea.sensitivity, ornaments: idea.ornaments === true, shouldCancel:()=>!current() }, (p) => { if (current()) $('#pfill').style.width = Math.round(p * 100) + '%'; });
+      a.ch = null; if (src !== a.mono) a.mono = null; // only the sound being searched is still needed (GREV SCAT P8)
+      const r = await SC.analyze(src, a.sr, { sensitivity: +idea.sensitivity, ornaments: idea.ornaments === true, shouldCancel:()=>!current() }, (p) => { if (current()) setProgress(p); });
       if (!current()) return; // navigation or a newer detection owns the screen now
       if (mode === 'keep' || mode === 'fresh') pushUndo();
       if (mode === 'keep') idea.notes = SC.mergeKeepingEdits(r.notes, idea.notes, idea.cleared);
@@ -3170,7 +3189,7 @@
           shouldCancel: stale,
           onProgress: (p) => { if (!stale()) $('#fsInfo').textContent = 'Listening for chords: ' + Math.round(p * 100) + ' %'; }
         });
-      } catch (e) { if (!stale()) $('#fsInfo').textContent = /cancelled/.test(e && e.message) ? '' : 'This recording could not be read on this device. It is unchanged.'; return; }
+      } catch (e) { if (!stale()) $('#fsInfo').textContent = /cancelled/.test(e && e.message) ? '' : e && e.message === 'fs-phone-limit' ? FS_PHONE_MSG : 'This recording could not be read on this device. It is unchanged.'; return; }
       finally { editor.fsBusy = false; }
       if (stale()) return;
       if (play.on && play.detected) stopPlayback();

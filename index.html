@@ -191,6 +191,8 @@
       <label class="inline">Zoom <input type="range" id="zoom" min="40" max="400" value="140"></label>
     </div>
     <p class="muted small hint">Tap a note to select and hear it. Drag a note up or down to change its pitch, or drag its ends to change its length. Drag along the time strip at the top to select a phrase to loop.</p>
+    <p class="muted small hint">With a keyboard: Left and Right arrows choose a note, Up and Down move it a half step (with Shift, an octave), S splits it, M joins it with the next, Delete removes it, Space plays. The chosen note is read out for screen readers.</p>
+    <p id="noteSay" class="sr-only" aria-live="polite"></p>
 
     <div class="notebar" id="notebar">
       <span id="selInfo" class="sel-info">No note selected</span>

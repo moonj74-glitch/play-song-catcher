@@ -2126,6 +2126,16 @@
     if (play.on) { g.fillStyle = css('--rec'); g.fillRect(play.t * zoom() - 1, 0, 2, 23); }
   }
   const selNote = () => cur.idea.notes.find((n) => n.id === cur.sel) || null;
+  // Spoken note list for keyboard and screen-reader use: after a keyboard move or edit, the chosen note is read out
+  // once, e.g. "Note 3 of 12: E4, 0.4 seconds, checked by you". Tapping and playback stay silent. (GREV SCAT Z.ai 1)
+  function sayNote() {
+    const box = $('#noteSay');
+    if (!box || !cur) return;
+    const ns = cur.idea.notes, n = selNote();
+    if (!n) { box.textContent = ns.length ? 'No note selected' : 'No notes'; return; }
+    const len = Math.max(0, n.end - n.start);
+    box.textContent = `Note ${ns.indexOf(n) + 1} of ${ns.length}: ${SC.midiName(n.midi)}, ${len < 10 ? len.toFixed(1) : Math.round(len)} seconds${n.edited ? ', checked by you' : ''}`;
+  }
   function renderNoteBar() {
     const n = selNote();
     $('#selInfo').textContent = n ? `${SC.midiName(n.midi)} · ${fmtTime(n.start)}–${fmtTime(n.end)} · ${n.edited ? 'checked by you' : 'detected'}` : (cur.addMode ? 'Tap an empty spot to add a note' : 'No note selected');
@@ -3313,6 +3323,7 @@
         i = i < 0 ? 0 : Math.max(0, Math.min(ns.length - 1, i + (k === 'arrowright' ? 1 : -1)));
         cur.idea.view.cursor = ns[i].start; select(ns[i].id, true); drawRuler();
       } else if (k === ' ') { e.preventDefault(); play.on ? stopPlayback() : startPlayback('both'); }
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'delete', 'backspace'].includes(k) || (!mod && (k === 's' || k === 'm')) || (mod && (k === 'z' || k === 'y'))) sayNote();
     });
     // Leaving the page (switching apps, locking the phone): store what is held in memory at once,
     // because a phone may close a page in the background without warning.

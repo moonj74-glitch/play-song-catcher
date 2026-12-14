@@ -2847,16 +2847,19 @@
     }
     await resumed;
     if (gen !== play.gen || !play.on) return;
+    // Notes and chords are worked out now but handed to the audio engine only a few seconds ahead of time, so a
+    // long melody never has thousands of voices waiting at once (older phones then drop out). (GREV SCAT P16)
+    const queue = [];
     if (wantNotes) {
       const base = c.currentTime + 0.04;
       const offset = wantOrig ? cur.audioEl.currentTime - from : 0;
       play.startCtx = base - offset / speed;
+      const vol = mode === 'both' ? 0.16 : 0.22, ins = instr();
       for (const n of cur.idea.notes) {
         if (n.end <= from || n.start >= to) continue;
         const s = Math.max(n.start, from), e = Math.min(n.end, to);
-        const when = play.startCtx + (s - from) / speed;
-        if (when + (e - s) / speed < c.currentTime) continue;
-        play.oscs.push(...voiceNote(c, n.midi, Math.max(c.currentTime, when), (e - s) / speed, mode === 'both' ? 0.16 : 0.22, instr()));
+        const when = play.startCtx + (s - from) / speed, len = (e - s) / speed;
+        queue.push({ when, len, make: (at) => voiceNote(c, n.midi, at, len, vol, ins) });
       }
     } else play.startCtx = c.currentTime;
     if (chords) {
@@ -2864,13 +2867,31 @@
       const t0 = wantNotes || chordsOnly ? play.startCtx : c.currentTime + 0.04 - (wantOrig ? cur.audioEl.currentTime - from : 0) / speed;
       for (const sg of chords) {
         if (sg.end <= from || sg.start >= to) continue;
-        const s = Math.max(sg.start, from), e = Math.min(sg.end, to), when = t0 + (s - from) / speed;
-        if (when + (e - s) / speed < c.currentTime) continue;
-        play.oscs.push(...chordVoice(c, sg.pcs, Math.max(c.currentTime, when), (e - s) / speed, !chordsOnly));
+        const s = Math.max(sg.start, from), e = Math.min(sg.end, to), when = t0 + (s - from) / speed, len = (e - s) / speed;
+        queue.push({ when, len, make: (at) => chordVoice(c, sg.pcs, at, len, !chordsOnly) });
       }
     }
+    queue.sort((x, y) => x.when - y.when);
+    let qi = 0;
+    const pump = () => {
+      if (!play.on || gen !== play.gen) return;
+      const now = c.currentTime, until = now + 3;
+      while (qi < queue.length && queue[qi].when <= until) {
+        const q = queue[qi++];
+        if (q.when + q.len < now) continue; // already over
+        const os = q.make(Math.max(now, q.when));
+        os.forEach((o) => { o.onended = () => { o._done = true; }; });
+        play.oscs.push(...os);
+      }
+      if (play.oscs.length > 400) play.oscs = play.oscs.filter((o) => !o._done); // forget voices that have finished
+      if (qi >= queue.length && play.pumpTimer) { clearInterval(play.pumpTimer); play.pumpTimer = 0; } // everything is handed over
+    };
+    pump();
+    // also topped up by a timer, because animation frames pause while the screen is hidden or locked
+    clearInterval(play.pumpTimer); play.pumpTimer = qi < queue.length ? setInterval(pump, 500) : 0;
     const loopFn = () => {
       if (!play.on) return;
+      pump();
       play.t = wantOrig ? cur.audioEl.currentTime : play.from + (c.currentTime - play.startCtx) * play.speed;
       const n = !chordsOnly && cur.idea.notes.find((x) => play.t >= x.start && play.t < x.end);
       const nid = n ? n.id : null;
@@ -2889,6 +2910,7 @@
   }
   function stopPlayback() {
     cancelAnimationFrame(play.raf);
+    clearInterval(play.pumpTimer); play.pumpTimer = 0;
     for (const o of play.oscs) { try { o.stop(); } catch (e) {} }
     play.oscs = [];
     if (cur && cur.audioEl) { try { cur.audioEl.pause(); } catch (e) {} }

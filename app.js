@@ -1554,8 +1554,10 @@
     if (!au) throw new Error('missing');
     if(au.buf.byteLength>window.SongLib.LIMITS.binaryBytes) throw new Error('audio-limit');
     const c = ctx();
+    // au was just read from storage, so its buffer is a fresh copy that nothing else holds: decode it directly
+    // instead of copying the whole recording once more (decoding empties the buffer it is given). (GREV SCAT Z.ai 10)
     const ab = await new Promise((res, rej) => {
-      const p = c.decodeAudioData(au.buf.slice(0), res, rej);
+      const p = c.decodeAudioData(au.buf, res, rej);
       if (p && p.then) p.then(res, rej);
     });
     if(ab.duration>1800 || ab.numberOfChannels>2 || ab.sampleRate>96000 || ab.length*ab.numberOfChannels>60000000) throw new Error('audio-limit');

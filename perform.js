@@ -118,10 +118,13 @@
     if (location.protocol === 'file:') app = { ok: false, text: 'Opened from a file: Song Catcher cannot save itself for offline use this way. Use its web address.' };
     else if ('serviceWorker' in navigator && navigator.serviceWorker.controller && window.caches) {
       try {
-        const c = await caches.open('song-catcher-' + C.VERSION);
+        // Look this version's offline copy up by name without creating an empty one. The name is 'song-catcher-' + VERSION;
+        // a build may add '-' and a tag after it (the 0.9.5 build did), so both forms count. (GREV SCAT Vibe C1)
+        const want = 'song-catcher-' + C.VERSION, name = (await caches.keys()).find((k) => k === want || k.startsWith(want + '-'));
+        const c = name ? await caches.open(name) : null;
         const need = ['index.html', 'style.css', 'detect.js', 'songs.js', 'tuner.js', 'app.js', 'library.js', 'perform.js'];
-        const have = await Promise.all(need.map((f) => c.match(f)));
-        app = have.every(Boolean) ? { ok: true, text: 'Song Catcher itself is saved on this device and opens without a connection.' } : { ok: false, text: 'Song Catcher’s offline copy is incomplete. Open it once with a connection and prepare again.' };
+        const have = c ? await Promise.all(need.map((f) => c.match(f))) : [];
+        app = c && have.every(Boolean) ? { ok: true, text: 'Song Catcher itself is saved on this device and opens without a connection.' } : { ok: false, text: 'Song Catcher’s offline copy is incomplete. Open it once with a connection and prepare again.' };
       } catch (e) {}
     }
     out.push(app);

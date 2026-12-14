@@ -1533,6 +1533,7 @@
     $('#sens').value = idea.sensitivity;
     $('#ornaments').checked = idea.ornaments === true;
     $('#vocalFocus').checked = idea.vocalFocus === true; renderFsTrack(); $('#fsInfo').textContent = '';
+    renderFsMono(au);
     $('#zoom').value = idea.view.zoom;
     $('#spacing').value = idea.spacing;
     $('#gFinger').value = SC.FINGERINGS.includes(idea.fingering) ? idea.fingering : 'easy';
@@ -1606,6 +1607,18 @@
     const label = part === 'vocal' ? 'isolated vocal' : 'instrumental';
     download(new Blob([SC.encodeWav(SC.floatToInt16(s[part]), s.sr)], { type: 'audio/wav' }), (editor.idea.title || 'Song') + ' - ' + label + ' (prototype).wav');
   }
+  // A one-channel WAV (every recording made in Song Catcher, and the joins and parts made from them) cannot be split, so
+  // the two split downloads are hidden for it and a line says why; "Find the chords in the song" still works on the whole
+  // mix. Only the WAV header is read. Any other file (or one that cannot be read this way) keeps both buttons, and the
+  // split itself still says so if the file turns out to be mono. (GREV SCAT Vibe C6)
+  function fsIsMono(au) {
+    try { const w = au && au.buf && SC.wavInfo(au.buf); return !!w && w.channels === 1; } catch (e) { return false; }
+  }
+  function renderFsMono(au) {
+    const mono = fsIsMono(au);
+    $('#fsVocal').hidden = $('#fsInst').hidden = mono;
+    $('#fsMono').hidden = !mono;
+  }
   function renderFsTrack() {
     if (fsTrack.id !== cur.idea.id) fsTrack = { id: cur.idea.id, segs: [] };
     const box = $('#fsTrack'), segs = fsTrack.segs; box.innerHTML = ''; $('#fsCopy').disabled = $('#fsToSong').disabled = !segs.length; $('#fsPlay').disabled = !segs.length || !cur.audioEl;
@@ -1634,17 +1647,28 @@
   // The "Finding the notes…" cover: while it shows, the screens behind it cannot take keyboard focus, and Stop
   // ends the search (the recording and any notes already there are kept). (GREV SCAT P3)
   let progressInert = [];
+  // The cover names the stage it is in ("Isolating the vocal…" first when the vocal is split out, then "Finding the
+  // notes…") and how long it has been working, counted once a second. (GREV SCAT Vibe C8, Top 10 no. 9)
+  const P_NOTES = 'Finding the notes…', P_VOCAL = 'Isolating the vocal…';
+  let progressClock = null, progressStart = 0;
   function setProgress(p) {
     const v = Math.max(0, Math.min(100, Math.round(p * 100)));
     $('#pfill').style.width = v + '%'; $('#pbar').setAttribute('aria-valuenow', String(v));
   }
+  function setStage(text) { $('#pLabel').textContent = text; setProgress(0); }
+  function tickProgress() {
+    const s = (Date.now() - progressStart) / 1000;
+    $('#pTime').textContent = s >= 3 ? fmtClock(s) + ' so far' : '';
+  }
   function showProgress() {
-    $('#progress').hidden = false; setProgress(0);
+    $('#progress').hidden = false; setStage(P_NOTES);
+    progressStart = Date.now(); tickProgress(); clearInterval(progressClock); progressClock = setInterval(tickProgress, 1000);
     if (!progressInert.length) progressInert = [...document.body.children].filter((x) => x.id !== 'progress' && x.tagName !== 'SCRIPT' && x.tagName !== 'DIALOG' && !x.inert);
     progressInert.forEach((x) => { x.inert = true; });
     try { $('#pCancel').focus(); } catch (e) {}
   }
   function hideProgress() {
+    clearInterval(progressClock); progressClock = null;
     $('#progress').hidden = true;
     progressInert.forEach((x) => { x.inert = false; });
     progressInert = [];
@@ -1669,8 +1693,11 @@
       if (idea.vocalFocus === true && a.ch.length < 2) notice('This recording is mono (one channel), so the notes were found in the whole mix: it cannot be split.');
       const focusTooLong = idea.vocalFocus === true && a.ch.length === 2 && fsTooLong(a.duration);
       if (focusTooLong) notice('On this device, the isolated vocal works on recordings up to about 4 minutes, so the notes were found in the whole mix (a longer split can run out of memory and reload the page). The recording is unchanged.', true);
-      const src = idea.vocalFocus === true && a.ch.length === 2 && !focusTooLong ? await SC.centreFocus(a.ch[0], a.ch[1], { sr: a.sr, preserveRhythm: true, shouldCancel: () => !current(), onProgress: (p) => { if (current()) setProgress(p); } }) : a.mono; // (Full song, prototype; the bar then starts again for the notes)
+      const focusing = idea.vocalFocus === true && a.ch.length === 2 && !focusTooLong;
+      if (focusing) setStage(P_VOCAL);
+      const src = focusing ? await SC.centreFocus(a.ch[0], a.ch[1], { sr: a.sr, preserveRhythm: true, shouldCancel: () => !current(), onProgress: (p) => { if (current()) setProgress(p); } }) : a.mono; // (Full song, prototype; the bar then starts again for the notes)
       if (!current()) return;
+      if (focusing) setStage(P_NOTES);
       a.ch = null; if (src !== a.mono) a.mono = null; // only the sound being searched is still needed (GREV SCAT P8)
       const r = await SC.analyze(src, a.sr, { sensitivity: +idea.sensitivity, ornaments: idea.ornaments === true, shouldCancel:()=>!current() }, (p) => { if (current()) setProgress(p); });
       if (!current()) return; // navigation or a newer detection owns the screen now
@@ -1705,7 +1732,8 @@
     if (cur.undo.length > 150) cur.undo.shift();
     cur.redo = [];
   }
-  // An edit is stored 350 ms after it is made. Leaving the page (switching apps, locking the phone) stores it at once
+  // An edit is stored 150 ms after it is made (was 350; closing a tab cannot be relied on to wait, so the gap is kept
+  // short; GREV SCAT Vibe C9). Leaving the page (switching apps, locking the phone) stores it at once
   // (see "leaving" below); closing the tab or reloading in that moment also asks the browser to hold the page, so a
   // fresh correction is not lost. The warning is on only while an edit is waiting to be stored. (GREV SCAT Z.ai 4)
   let editSerial = 0;
@@ -1714,7 +1742,7 @@
     cur.idea.updatedAt = Date.now();
     renderSaveState('saving');
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveNow, 350);
+    saveTimer = setTimeout(saveNow, 150);
     if (!editSerial) window.addEventListener('beforeunload', warnEdits);
     editSerial++;
   }
@@ -1845,7 +1873,7 @@
     ns.forEach((n, i) => {
       const b = strip.children[i];
       b.className = melodyChipClass(n);
-      b.textContent = SC.midiName(n.midi);
+      b.textContent = SC.midiName(n.midi) + (n.edited ? ' ✓' : ''); // a tick as well as the colour for notes you checked (GREV SCAT Vibe C7)
       const t = `${SC.midiName(n.midi)} · ${fmtTime(n.start)}–${fmtTime(n.end)} · ${n.edited ? 'checked by you' : 'detected'}`;
       b.title = t;
       b.setAttribute('aria-label', t + ' — tap to select and hear');
@@ -2075,8 +2103,10 @@
       const sheen = g.createLinearGradient(0, y, 0, y + ROW - 2); sheen.addColorStop(0, 'rgba(255,255,255,.32)'); sheen.addColorStop(0.6, 'rgba(255,255,255,0)');
       g.fillStyle = sheen; roundRect(g, x, y, nw, ROW - 2, 4); g.fill();
       g.globalAlpha = 1;
+      // a note you checked also has an inner border and a tick, so it differs by shape, not only by colour (GREV SCAT Vibe C7)
+      if (n.edited && nw > 6) { g.strokeStyle = aInk; g.lineWidth = 1.5; g.globalAlpha = 0.85; roundRect(g, x + 2, y + 2, nw - 4, ROW - 6, 3); g.stroke(); g.globalAlpha = 1; }
       if (cur.sel === n.id) { g.strokeStyle = css('--ink'); g.lineWidth = 2.5; roundRect(g, x - 1, y - 1, nw + 2, ROW, 5); g.stroke(); }
-      if (nw > 26) { g.fillStyle = !n.edited && n.conf < 0.6 ? faintInk : aInk; g.font = '600 10px system-ui, sans-serif'; g.fillText(SC.midiName(n.midi), x + 4, y + ROW - 5); }
+      if (nw > 26) { g.fillStyle = !n.edited && n.conf < 0.6 ? faintInk : aInk; g.font = '600 10px system-ui, sans-serif'; g.fillText(SC.midiName(n.midi) + (n.edited && nw > 40 ? ' ✓' : ''), x + 4, y + ROW - 5); }
     }
     // the chord of each bar, in a small tag at the top
     if (bars && bars.bpm) {
@@ -2151,10 +2181,17 @@
     }
     $('#btnAdd').classList.toggle('on', cur.addMode);
   }
+  // One line about the take: how many notes, how long, and from the lowest note to the highest (GREV SCAT Vibe Top 10 no. 4)
+  function takeSummary(notes, duration) {
+    let lo = Infinity, hi = -Infinity;
+    for (const n of notes) { if (n.midi < lo) lo = n.midi; if (n.midi > hi) hi = n.midi; }
+    return `${notes.length} note${notes.length === 1 ? '' : 's'}` + (duration > 0 ? ` in ${fmtClock(duration)}` : '') +
+      (notes.length > 1 ? (lo === hi ? `, all on ${SC.midiName(lo)}` : `, from ${SC.midiName(lo)} up to ${SC.midiName(hi)}`) : notes.length ? ` (${SC.midiName(lo)})` : '') + '. ';
+  }
   function renderAnaInfo() {
     const i = cur.idea;
     const t = i.tuningCents;
-    let s = i.analyzedAt ? `${i.notes.length} notes. ` : '';
+    let s = i.analyzedAt ? takeSummary(i.notes, i.duration) : '';
     if (i.analyzedAt) s += Math.abs(t) < 8 ? 'Your singing was close to standard pitch. ' : `Your singing was about ${Math.abs(t)} cents ${t > 0 ? 'sharp' : 'flat'} overall; notes are adjusted for that. `;
     if (i.analyzedAt && i.driftCents >= 25) s += `Your pitch drifted by about ${i.driftCents} cents over the recording (normal when singing without accompaniment); the notes follow the drift, so the melody stays in the key you started in. `;
     s += 'Lighter notes are ones the app was less sure about. Detecting again keeps every note you checked exactly where you left it, and never brings back a note you deleted.';
@@ -2440,7 +2477,9 @@
     r.segments.forEach((sg, i) => {
       const bar = chordOpts.per === 'half' ? `${Math.floor(i / 2) + 1}${i % 2 ? '½' : ''}` : String(i + 1);
       const b = document.createElement('button');
-      b.className = 'chip' + (sg.picked ? ' picked' : ''); b.dataset.seg = String(i); b.setAttribute('role', 'listitem');
+      // each chip is a real button inside its own list item, so screen readers announce it as a button (GREV SCAT Vibe C5)
+      b.type = 'button'; b.className = 'chip' + (sg.picked ? ' picked' : ''); b.dataset.seg = String(i);
+      const li = document.createElement('span'); li.className = 'chip-li'; li.setAttribute('role', 'listitem'); li.appendChild(b);
       b.setAttribute('aria-label', `Bar ${bar}: ${sg.chord}${sg.picked ? ', chosen by you' : ''}`);
       b.innerHTML = `<b>${sg.chord}</b><small>bar ${bar}${sg.fit != null && !sg.picked ? ' · ' + Math.round(sg.fit * 100) + '%' : ''}</small>`;
       b.title = sg.picked ? `Chosen by you (suggested: ${sg.suggested})` : `Fits ${Math.round((sg.fit || 0) * 100)}% of the melody in this bar. Other choices: ${sg.alts.join(', ')}`;
@@ -2449,7 +2488,7 @@
         if (next === base.chord) delete chordOpts.picks[i]; else chordOpts.picks[i] = next;
         renderChords(); renderTab(); drawRoll();
       };
-      strip.appendChild(b);
+      strip.appendChild(li);
     });
   }
   /* ---------- songwriting: summary, moods, tempo choices (SONG WRITERv1) ----------

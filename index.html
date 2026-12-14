@@ -295,6 +295,7 @@
       <button id="fsInst">Download instrumental</button>
       <button id="fsChords">Find the chords in the song</button>
     </div>
+    <p id="fsMono" class="muted small" hidden>This recording has one channel (mono), so it cannot be split into a vocal and an instrumental. “Find the chords in the song” works on the whole mix.</p>
     <p id="fsInfo" class="muted small"></p>
     <div id="fsTrack" class="fs-track" role="list" aria-label="Chord track"></div>
     <div class="buttons"><button id="fsPlay" disabled>&#9654; Your recording + chord track</button> <button id="fsPlayOnly" disabled>&#9654; Detected chords only</button> <button id="fsStop">&#9632; Stop</button> <button id="fsToSong" disabled>Add chord track to the song</button> <button id="fsCopy" disabled>Copy chord track as text</button></div>
@@ -536,7 +537,7 @@
 <dialog id="modal" class="modal"><form method="dialog"><h2 id="mdTitle"></h2><div id="mdBody"></div><div id="mdButtons" class="buttons"></div><button type="submit" class="md-enter" tabindex="-1" aria-hidden="true">OK</button></form></dialog>
 <div id="printArea" class="print-area" aria-hidden="true"></div>
 
-<div id="progress" class="progress" hidden><div class="pbox"><div class="pl" id="pLabel">Finding the notes…</div><div class="pbar" id="pbar" role="progressbar" aria-labelledby="pLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="pfill"></div></div><div class="buttons pstop"><button id="pCancel" type="button">Stop</button></div></div></div>
+<div id="progress" class="progress" hidden><div class="pbox"><div class="pl" id="pLabel">Finding the notes…</div><div id="pTime" class="muted small ptime"></div><div class="pbar" id="pbar" role="progressbar" aria-labelledby="pLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="pfill"></div></div><div class="buttons pstop"><button id="pCancel" type="button">Stop</button></div></div></div>
 
 <script src="detect.js"></script>
 <script src="songs.js"></script>

@@ -1531,7 +1531,7 @@
     $('#spacing').value = idea.spacing;
     $('#gFinger').value = SC.FINGERINGS.includes(idea.fingering) ? idea.fingering : 'easy';
     $('#createdAt').textContent = fmtDate(idea.createdAt);
-    $('#progress').hidden = true;
+    hideProgress();
     show('edit');
     renderSaveState();
     renderAll();
@@ -1613,6 +1613,30 @@
 
   /* mode: 'first' (new idea), 'keep' (detect again, protecting corrections), 'fresh' (start over) */
   let analysisSerial = 0;
+  // The "Finding the notes…" cover: while it shows, the screens behind it cannot take keyboard focus, and Stop
+  // ends the search (the recording and any notes already there are kept). (GREV SCAT P3)
+  let progressInert = [];
+  function setProgress(p) {
+    const v = Math.max(0, Math.min(100, Math.round(p * 100)));
+    $('#pfill').style.width = v + '%'; $('#pbar').setAttribute('aria-valuenow', String(v));
+  }
+  function showProgress() {
+    $('#progress').hidden = false; setProgress(0);
+    if (!progressInert.length) progressInert = [...document.body.children].filter((x) => x.id !== 'progress' && x.tagName !== 'SCRIPT' && x.tagName !== 'DIALOG' && !x.inert);
+    progressInert.forEach((x) => { x.inert = true; });
+    try { $('#pCancel').focus(); } catch (e) {}
+  }
+  function hideProgress() {
+    $('#progress').hidden = true;
+    progressInert.forEach((x) => { x.inert = false; });
+    progressInert = [];
+  }
+  function stopAnalysis() {
+    if ($('#progress').hidden) return;
+    analysisSerial++; // the running search sees it is no longer current and stops at its next pause
+    hideProgress();
+    if (cur && !$('#edit').hidden) { renderAll(); notice('Stopped finding the notes. The recording and any notes already there are kept. Tap “Detect again” to try again.'); }
+  }
   async function analyze(mode) {
     const editor = cur; if (!editor) return;
     // Detect again and Start over replace the notes: a preview still playing the old notes and chords would no
@@ -1620,7 +1644,7 @@
     if ((mode === 'keep' || mode === 'fresh') && play.on) stopPlayback();
     const idea = editor.idea, job = ++analysisSerial;
     const current = () => cur === editor && job === analysisSerial;
-    const pr = $('#progress'); pr.hidden = false; $('#pfill').style.width = '0%';
+    showProgress();
     try {
       const a = await decodeAudio(idea.id);
       if (!current()) return;
@@ -1640,8 +1664,10 @@
       idea.analysisError = e && e.message === 'missing' ? 'missing' : e && /limit|supported analysis/.test(e.message) ? 'limit' : 'decode';
       if(idea.analysisError==='limit') notice('This recording is too long for note analysis on this device: about 20 minutes of a mono recording (10 of a stereo file) is the most it can analyse. The recording and any notes are kept. “Keep part as a new idea” can make a shorter stretch of it to analyse.',true);
       if (!idea.notes.length) idea.analyzedAt = 0; // notes already found are kept and still count as analysed
+    } finally {
+      // every way out clears the cover, unless a newer search owns it now
+      if (job === analysisSerial) hideProgress();
     }
-    pr.hidden = true;
     changed();
     renderAll();
   }
@@ -3192,10 +3218,16 @@
       const sc = $('#rollScroll');
       sc.scrollLeft = Math.max(0, n.start * zoom() - (sc.clientWidth || 600) / 2);
     });
+    $('#pCancel').addEventListener('click', stopAnalysis);
     document.addEventListener('keydown', (e) => {
       if (!cur || $('#edit').hidden) return;
-      if (e.target.matches('input, select, textarea')) return;
-      const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      // Never behind an open dialog or the "Finding the notes…" cover, never while typing, and Space on a
+      // button or link presses that button instead of starting playback. (GREV SCAT P4)
+      if ($('#modal').open || !$('#progress').hidden) return;
+      const tg = e.target instanceof Element ? e.target : document.body;
+      if (tg.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+      const k = (e.key || '').toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      if (k === ' ' && tg.closest('button, a[href], summary, [role="button"], [role="link"]')) return;
       if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); act('undo'); }
       else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); act('redo'); }
       else if (k === 'arrowup') { e.preventDefault(); act(e.shiftKey ? 'octup' : 'up'); }

@@ -533,7 +533,7 @@
 <dialog id="modal" class="modal"><form method="dialog"><h2 id="mdTitle"></h2><div id="mdBody"></div><div id="mdButtons" class="buttons"></div><button type="submit" class="md-enter" tabindex="-1" aria-hidden="true">OK</button></form></dialog>
 <div id="printArea" class="print-area" aria-hidden="true"></div>
 
-<div id="progress" class="progress" hidden><div class="pbox"><div class="pl">Finding the notes…</div><div class="pbar"><div id="pfill"></div></div></div></div>
+<div id="progress" class="progress" hidden><div class="pbox"><div class="pl" id="pLabel">Finding the notes…</div><div class="pbar" id="pbar" role="progressbar" aria-labelledby="pLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="pfill"></div></div><div class="buttons pstop"><button id="pCancel" type="button">Stop</button></div></div></div>
 
 <script src="detect.js"></script>
 <script src="songs.js"></script>

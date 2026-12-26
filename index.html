@@ -42,7 +42,7 @@
   <section class="hero">
     <button id="btnRecord" class="big rec"><span class="dot"></span>Record a melody</button>
     <label class="big alt"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l5 5h-3.5v6h-3V8H7zM5 16h2v3h10v-3h2v5H5z"/></svg>Import a recording
-      <input id="fileAudio" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.caf" hidden>
+      <input id="fileAudio" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.caf" class="sr-only">
     </label>
   </section>
 
@@ -83,10 +83,10 @@
     <div class="buttons">
       <button id="btnBackup">Download a backup of everything</button>
       <label class="button">Check a saved file
-        <input id="fileCheck" type="file" accept=".json,application/json" hidden>
+        <input id="fileCheck" type="file" accept=".json,application/json" class="sr-only">
       </label>
       <label class="button">Restore a backup or copy
-        <input id="fileRestore" type="file" accept=".json,application/json" hidden>
+        <input id="fileRestore" type="file" accept=".json,application/json" class="sr-only">
       </label>
     </div>
   </section>
@@ -377,7 +377,7 @@
     <div class="buttons">
       <button id="newSong" class="primary">New song</button>
       <label class="button">Import a song list
-        <input id="fileSongList" type="file" accept=".csv,.tsv,.txt,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        <input id="fileSongList" type="file" accept=".csv,.tsv,.txt,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only">
       </label>
     </div>
   </div>
@@ -466,7 +466,7 @@
       <div class="buttons">
         <button id="wScratch" class="rec-small">Record a scratch take</button>
         <button id="wLinkIdea">Attach a captured idea…</button>
-        <label class="button">Import an audio file<input id="wAudioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.caf" hidden></label>
+        <label class="button">Import an audio file<input id="wAudioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.webm,.caf" class="sr-only"></label>
       </div>
     </section>
 
@@ -474,7 +474,7 @@
       <h2>Attachments</h2>
       <p class="muted small">Lyric sheets, charts, PDFs, photos: kept exactly as added. Viewing a PDF or picture does not turn it into editable text.</p>
       <div id="wFiles"></div>
-      <label class="button">Add a file<input id="wFile" type="file" hidden></label>
+      <label class="button">Add a file<input id="wFile" type="file" class="sr-only"></label>
     </section>
 
     <section class="card">

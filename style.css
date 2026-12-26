@@ -26,6 +26,9 @@ button, .button { transition: border-color .15s, background-color .15s, box-shad
 button:hover, .button:hover { border-color: var(--accent); }
 button:not(:disabled):active, .button:active { transform: translateY(1px); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A file is chosen through its label; the field itself is only for the keyboard and screen readers. */
+label:has(> input[type="file"]) { position: relative; }
+label:has(> input[type="file"]:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 :is(#rollScroll, #sheetScroll, #keysScroll, #tabScroll, #fretScroll):focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { button, .button { transition: none; } button:not(:disabled):active, .button:active { transform: none; } }
 button:disabled { opacity: .45; cursor: default; }

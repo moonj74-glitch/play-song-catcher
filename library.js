@@ -220,6 +220,16 @@
     C.download(new Blob([JSON.stringify({ format: 'song-catcher-recovery-song', song }, null, 2)],
       { type: 'application/json' }), C.safeName(song.title) + ' - recovery song.json');
   }
+  // The way out of a conflict: the draft on this screen is given up, after asking, for what is stored.
+  async function loadSavedInstead(editor) {
+    if (current !== editor) return;
+    const s = await songsStore.get(editor.id);
+    const ok = await modal('Drop the draft on this screen?', s ? 'What you typed here since the other tab changed this song will be gone, and the saved song is shown instead. Download the recovery song first if you want to keep it.'
+      : 'This song was removed in another tab. What is on this screen will be gone. Download the recovery song first if you want to keep it.', [{ label: 'Drop my draft', value: true, danger: true }, { label: 'Keep it here', value: false }]);
+    if (!ok || current !== editor) return;
+    clearTimeout(saveTimer);
+    if (s) { adoptStoredSong(s); fillWrite(); } else { current = null; dirty = false; lastSongId = null; await showSongs(); }
+  }
   async function commitSong(editor, snapshot, revision, expectedRevision) {
     let conflict = false;
     try {
@@ -248,9 +258,9 @@
         dirty = true;
         $('#wSave').textContent = 'Not saved';
         C.notice(conflict
-          ? 'This song was changed or removed in another tab. Your draft is still here. Download a recovery song before leaving.'
+          ? 'This song was changed or removed in another tab. Your draft is still here. Download a recovery song to keep it, or load the saved song.'
           : 'Song Catcher could not save this song on this device (' + C.errName(e) + '). Download a recovery song to be safe.', true,
-          [{ label: 'Download recovery song', fn: () => downloadSongRecovery(editor) }]);
+          [{ label: 'Download recovery song', fn: () => downloadSongRecovery(editor) }].concat(conflict ? [{ label: 'Drop my draft and load the saved song', fn: () => loadSavedInstead(editor) }] : []));
         renderStatus();
       }
       return false;
@@ -392,7 +402,7 @@
       const card = el('div', { class: 'arr', 'data-arr': a.id },
         el('div', { class: 'row-between wrap' },
           el('input', { class: 'arr-name', value: a.name, 'aria-label': 'Arrangement name', oninput: (e) => { a.name = e.target.value || 'Arrangement'; changed(); } }),
-          el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'perfArr', checked: a.id === current.performArrangementId, onchange: () => { current.performArrangementId = a.id; changed(); renderArrangements(); } }), 'Use for performance')),
+          el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'perfArr', checked: a.id === current.performArrangementId, onchange: () => { current.performArrangementId = a.id; changed(); renderArrangements(); renderPreview(); } }), 'Use for performance')),
         el('div', { class: 'form-grid' },
           el('label', {}, 'Sounding key', sel(keyOptions.map((k) => [k, k || 'Not set']).concat(a.key && !keyOptions.includes(a.key) ? [[a.key, a.key]] : []), a.key, upd((x) => { a.key = x; a.keyStatus = x ? 'entered' : ''; }), 'Sounding key'),
             el('span', { class: 'muted small' }, a.key ? statusLabel(a.keyStatus) : ''), el('button', { type: 'button', class: 'link', onclick: () => suggestKey(a) }, 'Suggest from recordings')),
@@ -453,12 +463,14 @@
 
   /* ---------- recordings ---------- */
   let pendingScratch = null, scratchStarting = false;
+  let recordingsGen = 0, filesGen = 0; // a list that loads slowly must not land under another song, or twice
   async function renderRecordings() {
-    const box = $('#wRecordings'); box.innerHTML = '';
+    const box = $('#wRecordings'), gen = ++recordingsGen; box.innerHTML = '';
     if (!current.recordingIds.length) { box.appendChild(el('p', { class: 'muted small' }, 'No recordings attached yet.')); return; }
     const ul = el('ul', { class: 'recs' });
     for (const id of current.recordingIds) {
       const i = await C.store.get('ideas', id);
+      if (gen !== recordingsGen) return;
       if (!i) {
         ul.appendChild(el('li', {}, el('span', { class: 'muted' }, 'A recording that is no longer on this device'), el('button', { onclick: () => unlink(id) }, 'Remove link')));
         continue;
@@ -487,7 +499,7 @@
     renderPractice();
     player.play().catch((e) => C.notice('This browser could not play the recording (' + C.errName(e) + ').'));
   }
-  const stopPlayer = () => { if (player) { player.pause(); } };
+  const stopPlayer = () => { playGen++; if (player) { player.pause(); } }; // a recording still being read must not start afterwards
   const pfmt = (t) => C.fmtClock(Math.max(0, t || 0));
   function renderPractice() {
     const box = $('#wPractice');
@@ -496,7 +508,9 @@
     const p = player, st = practice;
     const toggle = el('button', { class: 'primary pp-play', onclick: () => { if (p.paused) { C.audioSession('playback'); p.play().catch(() => {}); } else p.pause(); } }, 'Pause');
     const time = el('span', { class: 'pp-time mono' }, '0:00 / 0:00');
-    const bar = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'pp-bar', 'aria-label': 'Position in the recording', oninput: (e) => { p.currentTime = +e.target.value; draw(); } });
+    const bar = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, class: 'pp-bar', 'aria-label': 'Position in the recording', oninput: (e) => { p.currentTime = +e.target.value; draw(); },
+      onpointerdown: () => { dragging = true; }, onpointerup: () => { dragging = false; }, onpointercancel: () => { dragging = false; }, onchange: () => { dragging = false; } });
+    let dragging = false; // the bar follows the playback except while a finger or mouse holds it
     const loopBand = el('span', { class: 'pp-band' });
     const loopInfo = el('span', { class: 'muted small pp-loopinfo' });
     const speed = el('select', { 'aria-label': 'Speed', onchange: (e) => { st.speed = +e.target.value; p.playbackRate = st.speed; draw(); } });
@@ -504,7 +518,7 @@
     speed.value = String(st.speed);
     const draw = () => {
       const d = isFinite(p.duration) ? p.duration : 0;
-      bar.max = String(d || 1); if (document.activeElement !== bar) bar.value = String(p.currentTime || 0);
+      bar.max = String(d || 1); if (!dragging) bar.value = String(p.currentTime || 0);
       time.textContent = `${pfmt(p.currentTime)} / ${pfmt(d)}`;
       toggle.textContent = p.paused ? '▶ Play' : '❚❚ Pause';
       const on = st.a != null && st.b != null;
@@ -570,11 +584,12 @@
   const fileKind = (f) => { const type=L.previewType(f); return type.startsWith('image/') ? 'image' : type==='application/pdf' ? 'pdf' : type==='text/plain' ? 'text' : 'other'; };
   const fmtSize = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
   async function renderFiles() {
-    const box = $('#wFiles'); box.innerHTML = '';
+    const box = $('#wFiles'), gen = ++filesGen; box.innerHTML = '';
     if (!current.attachmentIds.length) { box.appendChild(el('p', { class: 'muted small' }, 'No attachments.')); return; }
     const ul = el('ul', { class: 'files' });
     for (const id of current.attachmentIds) {
       const f = await C.store.get('files', id);
+      if (gen !== filesGen) return;
       if (!f) { ul.appendChild(el('li', {}, el('span', { class: 'muted' }, 'An attachment that is no longer on this device'), el('button', { onclick: () => removeFile(id, true) }, 'Remove link'))); continue; }
       const kind = fileKind(f), onStage = (current.performAttachmentIds || []).includes(id);
       ul.appendChild(el('li', { 'data-file': id }, el('span', {}, el('strong', {}, f.name), ` · ${fmtSize(f.size)}`, onStage ? el('span', { class: 'badge ok' }, 'shown when performing') : ''),
@@ -587,18 +602,32 @@
     box.appendChild(ul);
   }
   async function addFile(file) {
+    const song = current; // storing a big file takes a while: it belongs to the song it was chosen for, whatever is open then
     if(file.size>L.LIMITS.binaryBytes) { C.notice('Attachments must be under 128 MB. Your original file is unchanged.',true); return; }
     let buf;
     try { buf = await file.arrayBuffer(); } catch (e) { C.notice('That file could not be read (' + C.errName(e) + ').', true); return; }
-    const rec = { id: L.newId('file'), songId: current.id, name: file.name, mime: file.type || '', size: buf.byteLength, crc: SC.crc32(new Uint8Array(buf)), buf, addedAt: Date.now(), role: 'attachment' };
+    const rec = { id: L.newId('file'), songId: song.id, name: file.name, mime: file.type || '', size: buf.byteLength, crc: SC.crc32(new Uint8Array(buf)), buf, addedAt: Date.now(), role: 'attachment' };
     try {
       await C.store.put('files', rec);
       const back = await C.store.get('files', rec.id);
       if (!back || SC.crc32(new Uint8Array(back.buf)) !== rec.crc) throw new Error('it did not match when read back');
     } catch (e) { C.notice(`Song Catcher could not keep “${file.name}” on this device (${C.errName(e)}). Your original file is untouched.`, true); return; }
-    current.attachmentIds.push(rec.id);
-    addHistory('attachment', `Attached “${file.name}”`);
-    changed(); await renderFiles(); renderHistory();
+    if (current && current.id === song.id) {
+      current.attachmentIds.push(rec.id);
+      addHistory('attachment', `Attached “${file.name}”`);
+      changed(); await renderFiles(); renderHistory();
+      return;
+    }
+    let kept = null;
+    try {
+      kept = await editStoredSong(song.id, (s) => {
+        s.attachmentIds = (s.attachmentIds || []).concat(rec.id);
+        s.history = (s.history || []).concat({ id: L.newId('h'), at: Date.now(), kind: 'attachment', text: `Attached “${file.name}”` });
+      });
+    } catch (e) {}
+    if (kept) { C.notice(`“${file.name}” is attached to “${song.title}”.`); return; }
+    try { await C.store.del('files', rec.id); } catch (e) {}
+    C.notice(`“${file.name}” was not attached: “${song.title}” could not be changed. Your original file is untouched.`, true);
   }
   let viewUrl = null;
   async function viewFile(f) {
@@ -608,7 +637,7 @@
     let body;
     if (kind === 'image') body = el('img', { src: viewUrl, alt: f.name, class: 'att-image' });
     else if (kind === 'pdf') body = el('div', {}, el('iframe', { src: viewUrl, title: f.name, class: 'att-pdf', sandbox:'' }), el('p', { class: 'muted small' }, 'If the PDF does not show here, or only its first page shows (as on iPhone), use Open' + (C.shareAction(new Blob(), 'x.pdf') ? ' or “Share or Save to Files” to read it in Files or Books.' : ' or Download.')));
-    else if (kind === 'text') body = el('pre', { class: 'raw' }, new TextDecoder().decode(f.buf));
+    else if (kind === 'text') body = el('pre', { class: 'raw' }, L.decodeText(f.buf));
     else body = el('p', {}, 'Song Catcher keeps this attachment unchanged. Download it to open it in an appropriate application.');
     // Open and Share run inside the tap itself: phones refuse new windows and the share sheet otherwise.
     const blob = new Blob([f.buf], { type: L.previewType(f) });
@@ -627,7 +656,7 @@
     changed(); renderFiles();
   }
   async function useAsChart(f) {
-    const text = new TextDecoder().decode(f.buf);
+    const text = L.decodeText(f.buf).replace(/^\uFEFF/, '');
     const conv = L.chordsOverLyricsToChordPro(text);
     const prev = el('div', { class: 'chart preview' });
     renderChart(prev, conv.converted ? conv.text : text, { size: 14 });
@@ -643,30 +672,57 @@
     addHistory('version', `${r === 'replace' ? 'Replaced the draft with' : 'Added to the draft'} the text of “${f.name}”${current.versions.length ? ' (previous draft kept as a version)' : ''}`);
     changed(); renderPreview(); renderVersions(); renderHistory();
   }
+  // The song is saved without the attachment first; only then does the file go. If that save is refused (the song was
+  // changed in another tab, or the device is full), the file stays and the attachment is put back (0.10.8).
   async function removeFile(id, linkOnly) {
+    const song = current;
+    let name = 'this attachment', kept = false;
     if (!linkOnly) {
       const f = await C.store.get('files', id);
-      const ok = await modal('Remove attachment?', `Remove “${f ? f.name : 'this attachment'}” from this song and from this device? Copies you have elsewhere are not affected.`, [{ label: 'Remove', value: true, danger: true }, { label: 'Cancel', value: false }]);
-      if (!ok) return;
-      const kept = !(await deleteFileUnlessShown(id));
-      addHistory('attachment', `Removed attachment “${f ? f.name : id}”` + (kept ? ' (still kept on this device: another song or a prepared show uses it)' : ''));
+      if (f) name = f.name;
+      const ok = await modal('Remove attachment?', `Remove “${name}” from this song and from this device? Copies you have elsewhere are not affected.`, [{ label: 'Remove', value: true, danger: true }, { label: 'Cancel', value: false }]);
+      if (!ok || current !== song) return;
+      kept = await fileUsedElsewhere(id, song.id);
+      if (current !== song) return;
     }
-    current.attachmentIds = current.attachmentIds.filter((x) => x !== id);
-    current.performAttachmentIds = current.performAttachmentIds.filter((x) => x !== id);
-    changed(); await renderFiles(); renderHistory();
+    const before = [song.attachmentIds, song.performAttachmentIds, song.updatedAt];
+    song.attachmentIds = song.attachmentIds.filter((x) => x !== id);
+    song.performAttachmentIds = song.performAttachmentIds.filter((x) => x !== id);
+    let entry = null;
+    if (!linkOnly) {
+      addHistory('attachment', `Removed attachment “${name === 'this attachment' ? id : name}”` + (kept ? ' (still kept on this device: another song or a prepared show uses it)' : ''));
+      entry = song.history[song.history.length - 1];
+    }
+    changed();
+    if (!await saveSong() && current === song) {
+      [song.attachmentIds, song.performAttachmentIds, song.updatedAt] = before;
+      song.history = song.history.filter((h) => h !== entry);
+      dirty = songRevision(song) !== localRevision;
+      $('#wSave').textContent = dirty ? 'Not saved' : '✓ Saved on this device';
+      C.notice(`${linkOnly ? 'The link' : `“${name}”`} was not removed, because this song could not be saved. It may have been changed in another tab. Nothing was deleted.` + (dirty ? ' Your other changes are still here: download a recovery song before leaving.' : ' Open the song again, then remove it.'), true,
+        dirty ? [{ label: 'Download recovery song', fn: () => downloadSongRecovery(song) }] : []);
+    } else if (!linkOnly) await deleteFileUnlessUsed(id);
+    if (current === song) { await renderFiles(); renderHistory(); }
+  }
+  async function fileUsedElsewhere(id, songId) {
+    const has = (x) => (x.attachmentIds || []).concat(x.performAttachmentIds || []).includes(id);
+    return (await C.store.all('songs')).some((x) => x.id !== songId && has(x))
+      || (await C.store.all('setlists')).some((l) => l.snapshot && l.snapshot.items.some(has));
   }
 
-  // A show that was already prepared keeps the attachments it shows: such a file is only marked,
+  // A file goes only when no saved song and no prepared show uses it, checked and deleted in one step so that no other
+  // tab can come in between. A show that was already prepared keeps the attachments it shows: such a file is only marked,
   // and goes once no prepared show and no song uses it (see pruneFiles, after Prepare or Delete setlist).
-  async function deleteFileUnlessShown(id) {
-    // Another song may use the same file (a "restored copy" shares its attachments): then it stays.
-    const others = (await C.store.all('songs')).some((x) => x.id !== (current && current.id) && (x.attachmentIds || []).concat(x.performAttachmentIds || []).includes(id));
-    if (others) return false;
-    const shown = (await C.store.all('setlists')).some((l) => l.snapshot && l.snapshot.items.some((x) => (x.attachmentIds || []).includes(id)));
-    if (!shown) { await C.store.del('files', id); return true; }
-    const f = await C.store.get('files', id);
-    if (f && !f.keptForShow) { f.keptForShow = true; await C.store.put('files', f); }
-    return false;
+  async function deleteFileUnlessUsed(id) {
+    await C.txn(['songs', 'setlists', 'files'], (t) => {
+      const files = t.objectStore('files'), songs = t.objectStore('songs').getAll(), sets = t.objectStore('setlists').getAll(), file = files.get(id);
+      file.onsuccess = () => { // the last of the three to arrive
+        if (songs.result.some((x) => (x.attachmentIds || []).concat(x.performAttachmentIds || []).includes(id))) return;
+        const f = file.result;
+        if (!sets.result.some((l) => l.snapshot && l.snapshot.items.some((x) => (x.attachmentIds || []).includes(id)))) files.delete(id);
+        else if (f && !f.keptForShow) { f.keptForShow = true; files.put(f); }
+      };
+    });
   }
   async function pruneFiles() {
     const used = new Set();
@@ -688,8 +744,15 @@
     const ok = await modal('Delete this song?', `Delete “${current.title}” with its lyrics, versions, arrangements, history and attachments from this device? Its recordings stay in Capture.${sets.length ? ` It is in ${sets.length === 1 ? 'a setlist' : sets.length + ' setlists'} (${sets.map((l) => l.name).join(', ')}); a show that was already prepared keeps its frozen copy.` : ''} Copies and backups you have elsewhere are not affected.`, [{ label: 'Delete', value: true, danger: true }, { label: 'Cancel', value: false }]);
     if (!ok) return;
     clearTimeout(saveTimer);
-    for (const id of current.attachmentIds) { try { await deleteFileUnlessShown(id); } catch (e) {} }
-    await songsStore.del(current.id);
+    // The song goes first and its files after it, so a deletion that fails leaves the whole song (0.10.8).
+    const title = current.title, files = new Set(current.attachmentIds);
+    try {
+      const stored = await songsStore.get(current.id); // another tab may have attached more
+      for (const id of (stored && stored.attachmentIds) || []) files.add(id);
+      await songsStore.del(current.id);
+    } catch (e) { C.notice(`Song Catcher could not delete “${title}” (${C.errName(e)}). The song and its attachments are still here.`, true); return; }
+    for (const id of files) { try { await deleteFileUnlessUsed(id); } catch (e) {} }
+    closePractice();
     current = null; lastSongId = null;
     await showSongs();
   }
@@ -723,7 +786,7 @@
     const sample = current && current.draft.trim() ? current.draft.split('\n').slice(0, 8).join('\n') : '{c: Verse 1}\n[G]Down by the [C]river where the [D]willows grow\n[G]I set my [Em]lantern [C]low\n\n[Chorus]\n[C]Carry me [G]home';
     const draw = () => { const keep = layout; layout = l; renderChart(prev, sample, {}); layout = keep; };
     const field = (label, input) => el('label', {}, label, input);
-    const sel = (key, opts) => { const s = el('select', { onchange: (e) => { l[key] = isNaN(+e.target.value) || e.target.value === '' ? e.target.value : +e.target.value; draw(); } }); for (const [v, t] of opts) s.appendChild(el('option', { value: v }, t)); s.value = String(l[key]); return s; };
+    const sel = (key, opts) => { const s = el('select', { onchange: (e) => { l[key] = e.target.value === 'true' ? true : e.target.value === 'false' ? false : isNaN(+e.target.value) || e.target.value === '' ? e.target.value : +e.target.value; draw(); } }); for (const [v, t] of opts) s.appendChild(el('option', { value: v }, t)); s.value = String(l[key]); return s; };
     const body = el('div', {},
       el('p', { class: 'muted small' }, l.approved ? 'This layout was marked as approved.' : 'Provisional layout: not yet approved by Jason. Adjust it, and mark it approved once a real chart looks right.'),
       el('div', { class: 'form-grid' },
@@ -851,6 +914,7 @@
         const srcRec = target ? r.song.imports[r.song.imports.length - 1] : r.song.source;
         srcRec.fileId = src.id; // which kept file this row came from
         await songsStore.put(r.song);
+        if (current && current.id === r.song.id && !dirty) adoptStoredSong(r.song); // Write's copy follows, so its next save is not a conflict
         if (target) filled++; else added++;
       } catch (e) { failed.push(`row ${it.row} (${C.errName(e)})`); }
     }
@@ -944,7 +1008,10 @@
     $('#wAlt').oninput = (e) => { current.altTitles = list(e.target.value); changed(); };
     $('#wTags').oninput = (e) => { current.tags = list(e.target.value); changed(); };
     $('#wReady').onchange = (e) => { current.readiness = e.target.value; addHistory('note', `Readiness: ${L.READINESS[current.readiness]}`); changed(); renderHistory(); };
-    $('#wLength').onchange = (e) => { const d = L.parseDuration(e.target.value.trim()); current.durationSec = d.value; current.durationStatus = d.value ? 'entered' : ''; e.target.value = d.value ? L.fmtDuration(d.value) : ''; if (d.issue && e.target.value) C.notice('Length not understood; use minutes and seconds, like 3:30.'); changed(); };
+    $('#wLength').onchange = (e) => {
+      const typed = e.target.value.trim(), d = L.parseDuration(typed);
+      if (typed && !d.value) { e.target.value = current.durationSec ? L.fmtDuration(current.durationSec) : ''; C.notice('Length not understood; use minutes and seconds, like 3:30.'); return; } // the length saved before stays
+      current.durationSec = d.value; current.durationStatus = d.value ? 'entered' : ''; e.target.value = d.value ? L.fmtDuration(d.value) : ''; changed(); };
     $('#wTempo').onchange = (e) => { const v = e.target.value.trim(); current.tempo = /^free/i.test(v) ? 'free' : +v >= 30 && +v <= 300 ? Math.round(+v) : null; current.tempoStatus = current.tempo ? 'entered' : ''; e.target.value = current.tempo == null ? '' : current.tempo; changed(); };
     $('#wTap').onclick = () => { const now = performance.now(); if (taps.length && now - taps[taps.length - 1] > 3000) taps = []; taps.push(now); const b = L.tapTempo(taps); if (b) { current.tempo = b; current.tempoStatus = 'tapped'; $('#wTempo').value = b; changed(); } };
     $('#wAddWriter').onclick = () => { const n = $('#wWriterName').value.trim(); if (!n) return; current.songwriters.push({ name: n, status: 'entered' }); addHistory('credit', `Added songwriter ${n}`); $('#wWriterName').value = ''; changed(); renderWriters(); renderHistory(); };
@@ -972,7 +1039,7 @@
       const s = await songsStore.get(id);
       if (s && current && current.id === id) { current.exportRequestedAt = s.exportRequestedAt; current.exportRequestedKey = s.exportRequestedKey; renderStatus(); } };
     $('#wPrint').onclick = () => { const a = performArr(current); const v = L.arrangementView(a); doPrint([{ title: current.title, text: current.draft, setup: setupLine(current, a), shift: v.shiftForShapes, flats: L.prefersFlats(v.shapesKey), arrangement: a }]); };
-    $('#wPerform').onclick = async () => { if (await saveSong() && C.tabs.stageSong) C.tabs.stageSong(current.id); };
+    $('#wPerform').onclick = async () => { if (await saveSong() && C.tabs.stageSong) { stopPlayer(); C.tabs.stageSong(current.id); } };
   });
   C.tabs.songs = showSongs;
   C.tabs.write = (id) => showWrite(id);

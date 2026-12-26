@@ -475,10 +475,10 @@
       const xml = await z.read(path);
       const rows = [];
       if (xml) {
-        for (const r of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
+        for (const r of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
           if(++totalRows>L.LIMITS.sheetRows) throw new Error('Too many rows in this song list');
           const row = [];
-          const rn = +((/\br="(\d+)"/.exec(r[1] || r[3] || '') || [])[1]) || 0;
+          const rn = +((/\br="(\d+)"/.exec(r[1] || '') || [])[1]) || 0;
           if(rn>1048576) throw new Error('Invalid Excel row');
           if (rn) row.n = rn; // the row number Excel shows
           for (const c of (r[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
@@ -513,7 +513,7 @@
     harmonica: 'Harmonica', notes: 'Notes', year: 'Year written',
   };
   const SYN = {
-    title: ['title', 'song', 'song title', 'song name', 'name', 'track', 'track title'],
+    title: ['title', 'titles', 'song', 'songs', 'song title', 'song titles', 'song name', 'name', 'track', 'track title'],
     altTitles: ['aka', 'also known as', 'alternate title', 'alternate titles', 'alt title', 'other titles', 'other title'],
     artist: ['artist', 'performer', 'recording artist', 'recorded by', 'band', 'performed by', 'original artist'],
     songwriters: ['writer', 'writers', 'songwriter', 'songwriters', 'composer', 'composers', 'author', 'authors', 'written by', 'lyricist', 'lyricists', 'words and music'],
@@ -533,19 +533,25 @@
     const h = L.norm(header);
     if (!h) return '';
     for (const [f, list] of Object.entries(SYN)) if (list.some((x) => L.norm(x) === h)) return f;
-    for (const [f, list] of Object.entries(SYN)) if (list.some((x) => L.norm(x).length > 3 && h.includes(L.norm(x)))) return f;
+    // The title words are tried last: "Artist Name" is an artist, though it holds "name".
+    const loose = Object.entries(SYN).filter(([f]) => f !== 'title').concat([['title', SYN.title]]);
+    for (const [f, list] of loose) if (list.some((x) => L.norm(x).length > 3 && h.includes(L.norm(x)))) return f;
     return '';
   };
+  const exactField = (header, field) => SYN[field].some((x) => L.norm(x) === L.norm(header));
   /* The header row is the one (among the first ten) whose cells look most like column names.
      Returns -1 if none do: then the first column is taken to be the title. */
   L.findHeaderRow = function (rows) {
     let best = -1, bestN = 0;
     rows.slice(0, 10).forEach((r, i) => {
       const n = r.filter((c) => typeof c === 'string' && L.guessField(c)).length;
-      if (n > bestN && r.some((c) => typeof c === 'string' && L.guessField(c) === 'title')) { best = i; bestN = n; }
+      // A song called "Redemption Song" must not pass for a column name: a title column counts when it is named exactly
+      // that, or when another column beside it is recognised too.
+      if (n > bestN && r.some((c) => typeof c === 'string' && L.guessField(c) === 'title' && (n > 1 || exactField(c, 'title')))) { best = i; bestN = n; }
     });
     return best;
   };
+  const splitNames = (s) => String(s).split(/\s*[;,\/]\s*/).map((x) => x.trim()).filter(Boolean); // titles and tags keep their "and" and "&" (Me and Bobby McGee, R&B)
   const splitList = (s) => String(s).split(/\s*(?:;|,|\/|&|\band\b|\+)\s*/i).map((x) => x.trim()).filter(Boolean);
   /* Reads a length: "3:45", "1:02:30", "3m 45s", "225s", or an Excel time (a fraction of a day). */
   L.parseDuration = function (v) {
@@ -559,6 +565,8 @@
         const m = secs / 3600 | 0, sec = (secs % 3600) / 60;
         return { value: m * 60 + sec, note: `length stored by the spreadsheet as ${m}:${String(sec).padStart(2, '0')}:00 (hours) was read as ${m}:${String(sec).padStart(2, '0')} (minutes:seconds)` };
       }
+      // 0:45 typed for 45 seconds is stored as 45 minutes, exactly like a real 45:00: it is kept, and said.
+      if (secs >= 600 && secs % 60 === 0) return { value: secs, note: `length stored by the spreadsheet as 0:${String(secs / 60).padStart(2, '0')}:00 was read as ${secs / 60} minutes; if it was meant as ${secs / 60} seconds, correct it in the song` };
       return { value: secs, note: 'Excel time' };
     }
     const s = String(v).trim();
@@ -579,7 +587,7 @@
       const s = String(v).trim();
       switch (field) {
         case 'title': f.title = s; break;
-        case 'altTitles': f.altTitles = splitList(s.replace(/\//g, ';')); break;
+        case 'altTitles': f.altTitles = (f.altTitles || []).concat(splitNames(s)); break;
         case 'artist': f.artist = s; break;
         case 'songwriters': f.songwriters = splitList(s).map((name) => ({ name, status: 'imported' })); break;
         case 'authorship': {
@@ -603,10 +611,10 @@
         }
         case 'tempo': { const n = parseFloat(s); if (/free|rubato|loose/i.test(s)) f.tempo = 'free'; else if (n >= 30 && n <= 300) f.tempo = Math.round(n); else issues.push(`tempo "${s}" not understood`); break; }
         case 'duration': { const d = L.parseDuration(v); if (d.value) f.durationSec = d.value; if (d.issue) issues.push(d.issue); if (d.note && d.note !== 'Excel time') notes.push(d.note); break; }
-        case 'tags': f.tags = splitList(s.replace(/\//g, ';')); break;
+        case 'tags': f.tags = [...new Set((f.tags || []).concat(splitNames(s)))]; // two columns (Genre, Mood) add up break;
         case 'readiness': {
           const x = L.norm(s);
-          const r = /^(ready|yes|y|x|true|performance ready|gig ready|done)$/.test(x) ? 'ready' : /learn|work|progress|practic/.test(x) ? 'learning' : /^idea/.test(x) ? 'idea' : /writ|draft/.test(x) ? 'writing' : /retir|drop|old|no longer/.test(x) ? 'retired' : '';
+          const r = /^(ready|yes|y|x|true|performance ready|gig ready|done|learned|learnt)$/.test(x) ? 'ready' : /learn|work|progress|practic/.test(x) ? 'learning' : /^idea/.test(x) ? 'idea' : /writ|draft/.test(x) ? 'writing' : /retir|drop|old|no longer/.test(x) ? 'retired' : '';
           if (r) f.readiness = r; else issues.push(`readiness "${s}" not understood`);
           break;
         }
@@ -615,7 +623,7 @@
           if (m) { f.harmonicaKey = m[1]; if (m[2]) f.harmonicaPosition = m[2]; } else issues.push(`harmonica "${s}" not understood`);
           break;
         }
-        case 'notes': f.notes = s; break;
+        case 'notes': f.notes = f.notes ? f.notes + '\n' + s : s; break;
         case 'year': f.year = s; break;
       }
     });
@@ -639,7 +647,10 @@
     const headerRow = opts.headerRow != null ? opts.headerRow : L.findHeaderRow(rows);
     const width = rows.reduce((w, r) => Math.max(w, r.length), 0);
     const headers = headerRow >= 0 ? rows[headerRow].map((h) => String(h).trim()) : Array.from({ length: width }, (_, i) => 'Column ' + (i + 1));
-    const mapping = opts.mapping || (headerRow >= 0 ? headers.map(L.guessField) : headers.map((_, i) => (i === 0 ? 'title' : '')));
+    // Two columns that both look like the title ("Song", "Album Title"): the one named exactly so is it, else the first.
+    const guessed = headers.map(L.guessField), exact = headers.findIndex((h, i) => guessed[i] === 'title' && exactField(h, 'title'));
+    const titleAt = exact >= 0 ? exact : guessed.indexOf('title');
+    const mapping = opts.mapping || (headerRow >= 0 ? guessed.map((f, i) => (f === 'title' && i !== titleAt ? '' : f)) : headers.map((_, i) => (i === 0 ? 'title' : '')));
     const existing = opts.songs || [];
     const byKey = new Map(), byTitle = new Map(), byRaw = new Map();
     for (const s of existing) {
@@ -773,7 +784,7 @@
     if (!song) return true;
     const v = L.performanceVersion(song);
     const arr = song.arrangements.find((a) => a.id === (arrangementId || song.performArrangementId)) || song.arrangements[0];
-    return (v ? v.id : null) !== snapItem.versionId || (snapItem.draftUsed && !v && song.draft !== snapItem.text) || JSON.stringify(arr) !== JSON.stringify(snapItem.arrangement) ||
+    return (v ? v.id : null) !== snapItem.versionId || (!v && (String(song.draft || '').trim() ? song.draft : '') !== (snapItem.text || '')) || JSON.stringify(arr) !== JSON.stringify(snapItem.arrangement) ||
       JSON.stringify(song.performAttachmentIds || []) !== JSON.stringify(snapItem.attachmentIds || []) || song.title !== snapItem.title;
   };
 
@@ -968,7 +979,7 @@
   function standardShape(p, name) {
     const spell = (r) => SHARP[r] + p.quality + (p.bass != null ? '/' + SHARP[p.bass] : ''), flat = (r) => FLAT[r] + p.quality + (p.bass != null ? '/' + FLAT[p.bass] : '');
     const known = OPEN[name] || OPEN[spell(p.root)] || OPEN[flat(p.root)];
-    if (known) return { frets: known.slice(), base: 1, barre: barreOf(known), exact: true };
+    if (known) return { frets: known.slice(), base: Math.max(...known) > 4 ? Math.min(...known.filter((f) => f > 0)) : 1, barre: barreOf(known), exact: true };
     const f = FORMS[formOf(p.quality)];
     if (!f || p.bass != null) return null;
     const cands = [];
@@ -1234,7 +1245,7 @@
     const first = L.suggestChords(notes, Object.assign({}, o, { mood: 'warm' }));
     if (!first.segments.length) return { key: first.key, moods: [], distinct: 0, note: first.reason === 'no notes' ? 'No notes yet.' : 'No key could be found.' };
     o.key = o.key || first.key; // every mood uses the same key (and tempo) as the first
-    if (!(o.bpm > 0) && first.bpm) o.bpm = first.bpm;
+    if (!(o.bpm > 0) && first.bpm) { o.bpm = first.bpm; if (o.origin == null) o.origin = first.segments[0].start; } // and the same bar lines
     const moods = L.MOODS.map((m) => {
       const r = m.id === 'warm' ? first : L.suggestChords(notes, Object.assign({}, o, { mood: m.id }));
       return { id: m.id, label: m.label, words: m.words, segments: r.segments, progression: r.segments.map((x) => x.chord).join(' ') };
@@ -1340,7 +1351,11 @@
       const nx = notes[i + 1]; if (nx) e = Math.min(e, Math.max(s + 1, Math.round((nx.start - t0) / step)));
       ev.push({ s, e, midi: Math.round(n.midi) });
     });
-    const chords = (opts.chords || []).map((c) => ({ at: Math.max(0, Math.round((c.start - t0) / step)), p: L.parseChord(c.chord), name: c.chord })).filter((c) => c.p).sort((a, b) => a.at - b.at);
+    // Chords before the first bar (an introduction played before the singing) have no place here: only the one still
+    // sounding when the bar starts is written.
+    const given = (opts.chords || []).slice().sort((a, b) => a.start - b.start), early = given.filter((c) => Math.round((c.start - t0) / step) < 0).length;
+    const startsThere = given.some((c) => Math.round((c.start - t0) / step) === 0);
+    const chords = given.slice(Math.max(0, startsThere ? early : early - 1)).map((c) => ({ at: Math.max(0, Math.round((c.start - t0) / step)), p: L.parseChord(c.chord), name: c.chord })).filter((c) => c.p).sort((a, b) => a.at - b.at);
     const end = ev.length ? Math.ceil(ev[ev.length - 1].e / perBar) * perBar : perBar;
     // the timeline in pieces that never cross a bar line: notes (tied across bars) and rests
     const items = []; let t = 0;
@@ -1362,8 +1377,10 @@
         ties.map((x) => `<tie type="${x}"/>`).join('') + `<type>${type}</type>${dot}` + (ties.length ? `<notations>${ties.map((x) => `<tied type="${x}"/>`).join('')}</notations>` : '') + '</note>';
     };
     const harmony = (c, offset) => {
-      const r = (flats ? FLAT : SHARP)[c.p.root], q = String(c.p.quality).replace(/[()]/g, ''), kind = KINDS[q] || (/^m(?!aj)/.test(q) ? 'minor' : 'major');
-      const bass = c.p.bass != null ? (flats ? FLAT : SHARP)[c.p.bass] : '';
+      // as it is written in the chord's own name (Bb stays Bb in the key of C); the key decides only when it can't be read
+      const nm = String(c.name).trim(), own = /^([A-G])([#b]?)/.exec(nm), low = /\/([A-G])([#b]?)\s*$/.exec(nm);
+      const r = own ? own[1] + own[2] : (flats ? FLAT : SHARP)[c.p.root], q = String(c.p.quality).replace(/[()]/g, ''), kind = KINDS[q] || (/^m(?!aj)/.test(q) ? 'minor' : 'major');
+      const bass = c.p.bass != null ? (low ? low[1] + low[2] : (flats ? FLAT : SHARP)[c.p.bass]) : '';
       return `<harmony><root><root-step>${r[0]}</root-step>${r.length > 1 ? `<root-alter>${r[1] === 'b' ? -1 : 1}</root-alter>` : ''}</root><kind text="${XML_ESC(q)}">${kind}</kind>` +
         (bass ? `<bass><bass-step>${bass[0]}</bass-step>${bass.length > 1 ? `<bass-alter>${bass[1] === 'b' ? -1 : 1}</bass-alter>` : ''}</bass>` : '') +
         (offset > 0 ? `<offset sound="yes">${offset}</offset>` : '') + '</harmony>';

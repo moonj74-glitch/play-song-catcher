@@ -15,7 +15,10 @@
   const songsById = async () => Object.fromEntries((await C.store.all('songs')).map((s) => [s.id, L.normalizeSong(s)]));
 
   /* ================= setlists ================= */
-  let set = null, setTimer = null, stageShapes = false;
+  // setDirty: the setlist on this screen has changes not saved yet. Only then is it written, so an unchanged copy never goes
+  // over what another tab saved meanwhile. setBase: the stored setlist's time stamp when it was last read or written here.
+  let set = null, setTimer = null, setDirty = false, setEdits = 0, setBase = null, setTail = Promise.resolve(true), stageShapes = false;
+  const adoptSet = (s) => { clearTimeout(setTimer); set = s || null; setDirty = false; setBase = s ? s.updatedAt : null; };
   C.onReady.push(async () => { try { const st = await C.store.get('settings', 'stageShapes'); stageShapes = !!(st && st.value); } catch (e) {} });
   async function showPerform() {
     C.show('perform');
@@ -35,21 +38,47 @@
     }
   }
   async function newSetlist() {
-    await saveSetNow(); // the one being left keeps its last edit (the list is redrawn below)
-    const d = new Date();
-    set = L.newSetlist({ name: 'Setlist ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), date: d.toISOString().slice(0, 10) });
-    await sets.put(set);
+    if (!await saveSetNow()) return; // the one being left keeps its last edit (the list is redrawn below)
+    const d = new Date(), two = (n) => String(n).padStart(2, '0');
+    const made = L.newSetlist({ name: 'Setlist ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), date: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` }); // the date here, not in Greenwich
+    try { await sets.put(made); } catch (e) { C.notice(`A new setlist could not be saved on this device (${C.errName(e)}).`, true); return; }
+    adoptSet(made);
     await renderSetlists(); await renderSet();
     $('#sName').select();
   }
-  async function openSet(id) { await saveSetNow(); renderSetlists(); set = await sets.get(id); $('#sChecks').innerHTML = ''; await renderSet(); $('#setEdit').scrollIntoView({ block: 'start' }); }
+  async function openSet(id) { if (!await saveSetNow()) return; renderSetlists(); adoptSet(await sets.get(id)); $('#sChecks').innerHTML = ''; await renderSet(); $('#setEdit').scrollIntoView({ block: 'start' }); }
   function setChanged(rerender) {
-    set.updatedAt = Date.now();
+    set.updatedAt = Date.now(); setDirty = true; setEdits++;
     clearTimeout(setTimer);
-    setTimer = setTimeout(async () => { await sets.put(set); renderSetlists(); }, 300);
+    setTimer = setTimeout(async () => { if (await saveSetNow()) renderSetlists(); }, 300);
     if (rerender) renderSet();
   }
-  async function saveSetNow() { clearTimeout(setTimer); if (set) await sets.put(set); }
+  function saveSetNow() { clearTimeout(setTimer); return setTail = setTail.then(saveSetInner); } // one save at a time
+  async function saveSetInner() {
+    if (!set || !setDirty) return true;
+    const mine = set, edits = setEdits, base = setBase;
+    let clash = false; const was = [mine.id, mine.name];
+    try {
+      await C.txn(['setlists'], (t) => {
+        const st = t.objectStore('setlists'), r = st.get(mine.id);
+        r.onsuccess = () => {
+          // Changed in another tab since it was opened here: neither copy may go over the other, so this one is kept
+          // beside it as a setlist of its own.
+          if (r.result && r.result.updatedAt !== base) { clash = true; mine.id = L.newId('set'); mine.name += ' (my changes)'; }
+          st.put(mine);
+        };
+      });
+    } catch (e) {
+      if (clash) { mine.id = was[0]; mine.name = was[1]; }
+      if (set === mine) C.notice(`This setlist could not be saved on this device (${C.errName(e)}). Your changes are only on this screen: keep it open, make some room, and change it again.`, true);
+      return false;
+    }
+    if (set === mine) {
+      setBase = mine.updatedAt; if (setEdits === edits) setDirty = false;
+      if (clash) { $('#sName').value = mine.name; C.notice('This setlist was also changed in another tab. Both are kept: your changes are in “' + mine.name + '”.', true); }
+    }
+    return true;
+  }
   async function renderSet() {
     if (!set) { $('#setEdit').hidden = true; return; }
     const byId = await songsById();
@@ -89,11 +118,13 @@
       : 'No songs yet: add some below.';
     $('#sDuration').append(el('br'), el('span', { class: 'muted small' }, set.snapshot ? `Prepared for the show on ${C.fmtDate(set.snapshot.takenAt)}: performing shows exactly what was prepared, even if songs are edited later. Prepare again to bring in later changes.` : 'Not prepared yet. Preparing freezes each song’s performance version, so later writing cannot change the show.'));
   }
+  let addGen = 0;
   async function renderAddResults() {
-    const q = $('#sAddSearch').value;
+    const q = $('#sAddSearch').value, gen = ++addGen; // only the newest search fills the list
     const ul = $('#sAddResults'); ul.innerHTML = '';
     if (!q.trim()) return;
     const res = L.search((await C.store.all('songs')).map(L.normalizeSong), q).slice(0, 8);
+    if (gen !== addGen) return;
     if (!res.length) ul.appendChild(el('li', { class: 'muted small' }, 'No songs found.'));
     for (const { song } of res) ul.appendChild(el('li', {}, el('button', { onclick: () => { set.items.push(L.newSetItem(song.id)); $('#sAddSearch').value = ''; ul.innerHTML = ''; setChanged(true); } }, '+ ' + song.title)));
   }
@@ -103,9 +134,10 @@
     await saveSetNow();
     const byId = await songsById();
     const { snapshot, problems, notes } = L.snapshotSetlist(set, byId);
-    set.snapshot = snapshot;
-    await sets.put(set);
+    set.snapshot = snapshot; set.updatedAt = Date.now(); setDirty = true; setEdits++;
+    const stored = await saveSetNow();
     const checks = await offlineChecks(set, problems, notes);
+    if (!stored) checks.unshift({ ok: false, text: 'The prepared show could not be saved on this device. It can be played from this screen now, but not after the page is closed. Make some room and prepare again.' });
     try { await C.lib.pruneFiles(); } catch (e) {} // attachments kept only for the show this replaces
     renderChecks(checks);
     await renderSet(); await renderSetlists();
@@ -162,7 +194,8 @@
     const ok = await modal('Delete setlist?', `Delete “${set.name}”? The songs themselves are not affected.`, [{ label: 'Delete', value: true, danger: true }, { label: 'Cancel', value: false }]);
     if (!ok) return;
     clearTimeout(setTimer); // a pending save must not bring the deleted setlist back
-    await sets.del(set.id); set = null; $('#setEdit').hidden = true;
+    await setTail; // a save already under way finishes first
+    await sets.del(set.id); adoptSet(null); $('#setEdit').hidden = true;
     try { await C.lib.pruneFiles(); } catch (e) {}
     await renderSetlists();
   }
@@ -204,13 +237,15 @@
       await prepare();
     }
     const byId = await songsById();
+    await C.lib.loadLayout(); // the saved text size
     perf = { setId: set.id, title: set.name, items: await itemsForSet(set, byId), index: 0, size: C.lib.layout.size || 24, startedAt: Date.now() };
     await enterStage();
   }
   async function stageSong(songId) {
     const s = L.normalizeSong(await C.store.get('songs', songId));
     const v = L.performanceVersion(s);
-    perf = { songId, title: s.title, items: [{ itemId: 'single', songId, title: s.title, text: v ? v.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', draftShown: !v }], index: 0, size: C.lib.layout.size || 24, startedAt: Date.now() };
+    await C.lib.loadLayout(); // the saved text size
+    perf = { songId, title: s.title, items: [{ itemId: 'single', songId, title: s.title, text: v ? v.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', draftShown: !v, durationSec: s.durationSec }], index: 0, size: C.lib.layout.size || 24, startedAt: Date.now() };
     await enterStage();
   }
   async function enterStage(resumed) {
@@ -222,7 +257,8 @@
     await saveState();
     await renderStage(resumed);
   }
-  async function saveState() { if (perf) await C.store.put('settings', { key: PERF_KEY, value: { setId: perf.setId || null, songId: perf.songId || null, index: perf.index, size: perf.size, startedAt: perf.startedAt, extras: perf.items.map((x, at) => (x.extra ? { songId: x.songId, at } : null)).filter(Boolean) } }); }
+  // Remembers the place in the show. It must never stop the show: a full device only means a reload won't come back here.
+  async function saveState() { if (perf) try { await C.store.put('settings', { key: PERF_KEY, value: { setId: perf.setId || null, songId: perf.songId || null, index: perf.index, size: perf.size, startedAt: perf.startedAt, extras: perf.items.map((x, at) => (x.extra ? { songId: x.songId, at } : null)).filter(Boolean) } }); } catch (e) {} }
   let urls = [], renderGen = 0;
   function stageNotes(it, resumed) {
     const notes = [];
@@ -271,7 +307,7 @@
             share ? '' : el('button', { class: 'stage-btn', onclick: () => C.download(new Blob([f.buf],{type:'application/pdf'}),f.name) }, 'Download ' + f.name),
             share ? el('button', { class: 'stage-btn', onclick: share.fn }, 'Open in Files or Books') : '')));
       }
-      else if (kind === 'text') box.appendChild(el('pre', { class: 'ch-pre' }, new TextDecoder().decode(f.buf)));
+      else if (kind === 'text') box.appendChild(el('pre', { class: 'ch-pre' }, L.decodeText(f.buf)));
     }
     box.scrollTop = 0;
     $('#stPrev').disabled = perf.index === 0; $('#stNext').disabled = perf.index >= perf.items.length - 1;
@@ -283,7 +319,13 @@
     if (j < 0 || j >= perf.items.length) return;
     perf.index = j; await saveState(); await renderStage();
   }
-  async function setSize(d) { perf.size = Math.max(14, Math.min(72, perf.size + d)); await saveState(); await renderStage(); }
+  async function setSize(d) {
+    const box = $('#stChart'), at = box.scrollTop / Math.max(1, box.scrollHeight), rolling = !!scrollRaf, item = perf.items[perf.index];
+    perf.size = Math.max(14, Math.min(72, perf.size + d)); await saveState(); await renderStage();
+    if (!perf || perf.items[perf.index] !== item) return;
+    box.scrollTop = at * box.scrollHeight; // the same place in the song, and still scrolling if it was
+    if (rolling && box.scrollHeight - box.clientHeight > 2) startScroll();
+  }
   // Optional scrolling, with an obvious pause: about the song's length to reach the end.
   function toggleScroll() { if (scrollRaf) stopScroll(); else startScroll(); }
   function startScroll() {
@@ -324,7 +366,7 @@
     if (!ok) return;
     if (ok === 'log') await logShow();
     await endPerformance();
-    if (perf && perf.setId) { set = await sets.get(perf.setId); }
+    if (perf && perf.setId && !(setDirty && set && set.id === perf.setId)) { adoptSet(await sets.get(perf.setId)); }
     const back = perf && perf.songId && !perf.setId ? perf.songId : null;
     perf = null;
     if (back) await C.navigate('write', back); else await showPerform();
@@ -347,14 +389,17 @@
       await C.store.edit('songs', id, (s) => { s.history = (s.history || []).concat(entry); });
     }
   }
+  let findGen = 0;
   async function renderFind() {
-    const q = $('#stFindInput').value;
+    const q = $('#stFindInput').value, gen = ++findGen; // only the newest search fills the list
     const ul = $('#stFindResults'); ul.innerHTML = '';
     const nq = L.norm(q);
     perf.items.forEach((it, i) => { if (!nq || L.norm(it.title).includes(nq)) ul.appendChild(el('li', {}, el('button', { onclick: () => { closeFind(); perf.index = i; saveState(); renderStage(); } }, `${i + 1}. ${it.title}`))); });
     if (nq) {
       const inSet = new Set(perf.items.map((x) => x.songId));
-      for (const { song } of L.search((await C.store.all('songs')).map(L.normalizeSong), q).filter((x) => !inSet.has(x.song.id)).slice(0, 6)) {
+      const songs = (await C.store.all('songs')).map(L.normalizeSong);
+      if (gen !== findGen) return;
+      for (const { song } of L.search(songs, q).filter((x) => !inSet.has(x.song.id)).slice(0, 6)) {
         ul.appendChild(el('li', {}, el('button', { onclick: () => playExtra(song) }, `${song.title} (not in the setlist)`)));
       }
     }
@@ -362,7 +407,7 @@
   async function playExtra(song) {
     closeFind();
     const v = L.performanceVersion(song);
-    perf.items.splice(perf.index + 1, 0, { itemId: 'extra-' + song.id, songId: song.id, title: song.title, text: v ? v.text : song.draft, arrangement: C.lib.performArr(song), attachmentIds: song.performAttachmentIds || [], note: '', extra: true, draftShown: !v });
+    perf.items.splice(perf.index + 1, 0, { itemId: 'extra-' + song.id, songId: song.id, title: song.title, text: v ? v.text : song.draft, arrangement: C.lib.performArr(song), attachmentIds: song.performAttachmentIds || [], note: '', extra: true, draftShown: !v, durationSec: song.durationSec });
     perf.index++;
     await saveState(); await renderStage();
   }
@@ -376,7 +421,7 @@
     if (v.setId) {
       const l = await sets.get(v.setId);
       if (!l) { await C.store.del('settings', PERF_KEY); return; }
-      set = l;
+      adoptSet(l);
       perf = { setId: l.id, title: l.name, items: await itemsForSet(l, byId), index: 0, size: v.size, startedAt: v.startedAt };
       // Songs added with Find go back exactly where they were (their place in the list as it was
       // saved; "after" is how version 0.6.1 saved them). One whose song has gone is left out.
@@ -384,11 +429,11 @@
       for (const x of (v.extras || []).map((e) => ({ songId: e.songId, at: e.at != null ? e.at : e.after + 1 })).sort((a, b) => a.at - b.at)) {
         const s = byId[x.songId]; if (!s) { skipped++; continue; }
         const pv = L.performanceVersion(s);
-        perf.items.splice(Math.min(x.at - skipped, perf.items.length), 0, { itemId: 'extra-' + s.id, songId: s.id, title: s.title, text: pv ? pv.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', extra: true, draftShown: !pv });
+        perf.items.splice(Math.min(x.at - skipped, perf.items.length), 0, { itemId: 'extra-' + s.id, songId: s.id, title: s.title, text: pv ? pv.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', extra: true, draftShown: !pv, durationSec: s.durationSec });
       }
     } else if (v.songId && byId[v.songId]) {
       const s = byId[v.songId], pv = L.performanceVersion(s);
-      perf = { songId: s.id, title: s.title, items: [{ itemId: 'single', songId: s.id, title: s.title, text: pv ? pv.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', draftShown: !pv }], index: 0, size: v.size, startedAt: v.startedAt };
+      perf = { songId: s.id, title: s.title, items: [{ itemId: 'single', songId: s.id, title: s.title, text: pv ? pv.text : s.draft, arrangement: C.lib.performArr(s), attachmentIds: s.performAttachmentIds || [], note: '', draftShown: !pv, durationSec: s.durationSec }], index: 0, size: v.size, startedAt: v.startedAt };
     } else { await C.store.del('settings', PERF_KEY); return; }
     perf.index = Math.min(v.index || 0, perf.items.length - 1);
     await enterStage(true);
@@ -463,7 +508,7 @@
   function sayReading(s) {
     const box = $('#tSay'); if (!box) return;
     if (!s) return; // a moment of silence between plucks says nothing new
-    const key = s.name + s.octave + (s.inTune ? ' in tune' : '');
+    const key = s.name + s.octave + (s.inTune ? ' in tune' : ' ' + s.direction);
     const now = performance.now();
     if (key === say.key || now - say.at < 1000) return;
     say.key = key; say.at = now;

@@ -1,7 +1,7 @@
 /* Song Catcher — Stage 1 prototype app. No build step, no dependencies. */
 (() => {
   'use strict';
-  const VERSION = '0.10.7-draft-december-repairs';
+  const VERSION = '0.10.9-draft-code-check';
   const $ = (s) => document.querySelector(s);
   /* What the other parts of the app (library.js, perform.js) can use and hook into. */
   const core = {
@@ -577,9 +577,9 @@
         r.requestedAt = Date.now(); renderRescues();
       }, 'download');
       const sh = shareAction(new Blob([r.wav], { type: 'audio/wav' }), r.name);
-      if (sh) btn(sh.label, '', async () => { await sh.fn(); r.requestedAt = r.requestedAt || Date.now(); renderRescues(); }, 'share');
+      if (sh) btn(sh.label, '', async () => { if (await sh.fn()) { r.requestedAt = r.requestedAt || Date.now(); renderRescues(); } }, 'share') /* a cancelled share saved nothing */;
       const chk = document.createElement('label'); chk.className = 'button'; chk.textContent = 'Check the downloaded file'; chk.dataset.act = 'check';
-      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/wav,.wav'; inp.hidden = true;
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/wav,.wav'; inp.className = 'sr-only';
       inp.onchange = async (e) => {
         const f = e.target.files[0]; e.target.value = '';
         if (!f) return;
@@ -620,8 +620,11 @@
     }
   }
   async function saveRescue(r) {
+    if (r.saving) return; // a second tap while a long take is being stored
+    r.saving = true;
     let idea;
     try { idea = await storeWholeTake(r); } catch (e) {
+      r.saving = false;
       notice(`Song Catcher still cannot save on this device (${errName(e)}). The rescued recording is still held in the panel; download it instead.`, true);
       return;
     }
@@ -825,9 +828,11 @@
         try {
           await navigator.share({ files: [file], title: name });
           notice(`Shared \u201c${name}\u201d. Song Catcher cannot see where it went; to confirm a saved copy, use \u201cCheck a saved file\u201d with it.`, true);
+          return true;
         } catch (e) {
           if (e && e.name === 'AbortError') notice(`Sharing was cancelled, so nothing was saved through the share sheet. You can try again.`, true, [action]);
           else notice('Sharing did not work here (' + errName(e) + '). Nothing was saved through the share sheet; use the download instead.', true);
+          return false;
         }
       },
     };
@@ -1679,7 +1684,9 @@
     Object.assign(idea, Object.assign(newIdea({}), idea));
     SC.ensureSpans(idea.notes); // before any editing (migration normally did this already)
     idea.lastOpenedAt = Date.now();
-    if (!await updateIdeaFields(id, { lastOpenedAt: idea.lastOpenedAt })) { notice('That idea was removed in another tab.'); return; }
+    // A device too full for this small note must still open the idea: that is where it can be played, exported or deleted.
+    let there = true; try { there = await updateIdeaFields(id, { lastOpenedAt: idea.lastOpenedAt }); } catch (e) {}
+    if (!there) { notice('That idea was removed in another tab.'); return; }
     const au = await store.get('audio', id);
     cur = { idea, storedRevision, localRevision: ideaRevision(idea), savePromise: null, saveStatus: 'saved',
       sel: null, region: null, undo: [], redo: [], addMode: false, audioURL: null, audioEl: null };
@@ -1748,7 +1755,7 @@
   // the notes and the full-song work each decode and transform the whole song: never both at once
   const fsWaitForNotes = () => { if ($('#progress').hidden) return false; notice('Wait until the notes are found, then try again.'); return true; };
   // one job at a time: the three buttons are off while one runs, so a tap never seems to do nothing
-  function fsWorking(on) { fsBusy = on; for (const b of ['#fsVocal', '#fsInst', '#fsChords']) $(b).disabled = on; }
+  function fsWorking(on) { fsBusy = on; for (const b of ['#fsVocal', '#fsInst', '#fsChords']) $(b).disabled = on; if (!on && cur) renderSuite(); }
   async function fsDownload(part) {
     if (fsBusy || fsWaitForNotes()) return; fsWorking(true);
     let s; try { s = await fsSplit(part === 'vocal' ? 'Making the isolated vocal' : 'Making the instrumental', part); }
@@ -1890,7 +1897,7 @@
     } catch (e) {
       if (!current()) return;
       idea.analysisError = e && e.message === 'missing' ? 'missing' : e && /limit|supported analysis/.test(e.message) ? 'limit' : 'decode';
-      if(idea.analysisError==='limit') notice('This recording is too long for note analysis on this device: about 20 minutes of a mono recording (10 of a stereo file) is the most it can analyse. The recording and any notes are kept. “Keep part as a new idea” can make a shorter stretch of it to analyse.',true);
+      if(idea.analysisError==='limit') notice('This recording is too long for note analysis on this device: about 20 minutes of a mono recording (10 of a stereo file) is the most it can analyse. The recording and any notes are kept. ' + (idea.duration || await isStoredWav(idea.id) ? '“Keep part as a new idea” can make a shorter stretch of it to analyse.' : 'To analyse it, trim it or turn it into a WAV file in another program and import that.'),true);
       if (!idea.notes.length) idea.analyzedAt = 0; // notes already found are kept and still count as analysed
      }
     } finally {
@@ -2101,8 +2108,8 @@
       if (strip.dataset.empty !== '1') { strip.innerHTML = '<p class="muted small">No notes yet — detect again, or add notes on the grid below.</p>'; strip.dataset.empty = '1'; }
       return;
     }
-    delete strip.dataset.empty;
-    if (strip.childElementCount !== ns.length) {
+    if (strip.dataset.empty || strip.childElementCount !== ns.length) {
+      delete strip.dataset.empty;
       strip.innerHTML = '';
       ns.forEach((n, i) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.i = String(i); strip.appendChild(b); });
     }
@@ -2160,7 +2167,8 @@
         bars.segments.forEach((sg, i) => {
           const x = left + sg.start * z;
           s += `<line x1="${x}" y1="${yD(STAFF_HI) - 2}" x2="${x}" y2="${h - 6}" stroke="${line}" stroke-width="${i % (chordOpts.per === 'half' ? 2 : 1) === 0 ? 2 : 1}"/>`;
-          s += `<text x="${x + 3}" y="${yD(STAFF_HI) + 4}" font-size="9" fill="${muted}">${i + 1}</text>`;
+          const per = chordOpts.per === 'half' ? 2 : 1; // two chords a bar: the number stands at the bar line only
+          if (i % per === 0) s += `<text x="${x + 3}" y="${yD(STAFF_HI) + 4}" font-size="9" fill="${muted}">${i / per + 1}</text>`;
         });
       }
       let lastLblX = -Infinity, lblBelow = false;
@@ -2242,6 +2250,9 @@
     if (!cur.audioEl) {
       m.hidden = false;
       m.textContent = 'The original recording for this idea is missing from this device. Your notes and corrections are still here. If you have a Song Catcher copy or backup that contains this idea, use “Restore a backup or copy” on the home screen to put the recording back.';
+    } else if (cur.idea.analysisError === 'limit') {
+      m.hidden = false;
+      m.textContent = 'Your recording is saved, but it is too long for finding notes on this device: about 20 minutes of a mono recording (10 of a stereo file) is the most. You can still play and export it. A shorter piece of it can be analysed.';
     } else if (cur.idea.analysisError) {
       m.hidden = false;
       m.textContent = 'Your recording is saved, but this browser could not read the audio to find notes. You can still play and export it. Try converting the file to WAV or MP3 and importing it again.';
@@ -2734,7 +2745,8 @@
         const base = chordMemo.r.segments[i], list = [base.chord].concat(base.alts), now = list.indexOf(sg.chord), next = list[(now + 1) % list.length];
         pushUndo(true);
         if (next === base.chord) delete chordOpts.picks[i]; else chordOpts.picks[i] = next;
-        renderChords(); renderTab(); drawRoll(); renderNoteBar();
+        renderChords(); renderTab(); drawRoll(); renderNoteBar(); renderSheet();
+        const again = $('#chStrip').querySelector(`[data-seg="${i}"]`); if (again) again.focus({ preventScroll: true }); // the chips are new: keep the place
       };
       strip.appendChild(li);
     });
@@ -2787,7 +2799,7 @@
     for (const c of ti.choices) {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = `${c.label} ${c.bpm}`;
       b.classList.toggle('on', now === c.bpm); b.setAttribute('aria-pressed', String(now === c.bpm));
-      b.onclick = () => { chordOpts.bpm = c.label === 'Measured' ? '' : String(c.bpm); chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); };
+      b.onclick = () => { chordOpts.bpm = c.label === 'Measured' ? '' : String(c.bpm); chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); renderSheet(); };
       chips.appendChild(b);
     }
   }
@@ -2803,12 +2815,12 @@
     });
     if (t == null) { swPlaying = null; for (const b of document.querySelectorAll('#swMoods .sw-mood')) b.classList.remove('playing'); }
     for (const b of document.querySelectorAll('#chStrip .chip')) {
-      const sg = t != null && play.chords && play.chords[+b.dataset.seg];
+      const sg = t != null && play.chords && !play.chords.fromTrack && play.chords[+b.dataset.seg]; // the full song's chords are another list
       b.classList.toggle('now', !!(sg && t >= sg.start && t < sg.end));
     }
   }
   function chordChange(field) {
-    return (e) => { if (field === 'key' && chordOpts.key !== e.target.value) pushUndo(true); chordOpts[field] = field === 'bpm' ? (Math.round(+e.target.value) >= 30 && Math.round(+e.target.value) <= 260 ? String(Math.round(+e.target.value)) : '') : e.target.value; chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); renderNoteBar(); };
+    return (e) => { if (field === 'key' && chordOpts.key !== e.target.value) pushUndo(true); chordOpts[field] = field === 'bpm' ? (Math.round(+e.target.value) >= 30 && Math.round(+e.target.value) <= 260 ? String(Math.round(+e.target.value)) : '') : e.target.value; chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); renderNoteBar(); renderSheet(); };
   }
 
   /* ================= editing ================= */
@@ -3501,11 +3513,14 @@
   /* Keeping part of an idea (the good take in a long voice memo, say): a new idea with just that stretch
      of the recording and the notes in it (corrections, deletions and the sung line cut to it and moved to
      the start). This idea stays exactly as it is. */
+  const isStoredWav = async (id) => { try { const st = await store.get('audio', id); return !!(st && SC.wavInfo(st.buf)); } catch (e) { return false; } };
   async function keepPart() {
     await saveNow();
     const a = cur.idea, r = cur.region;
     let dur = a.duration || 0;
     if (!dur) { try { const st0 = await store.get('audio', a.id), w0 = st0 && SC.wavInfo(st0.buf); if (w0) dur = w0.duration; } catch (e) {} } // an imported WAV too long to analyse has no measured length yet
+    // Not a WAV and never measured: this device cannot decode it, and only a WAV can be cut without decoding.
+    if (!dur) { notice('This recording is too long to cut on this device. Trim it, or turn it into a WAV file, in another program and import that. It is unchanged here.', true); return; }
     const from0 = r ? r.a : Math.min(cur.idea.view.cursor || 0, Math.max(0, dur - 1)), to0 = r ? r.b : dur;
     const num = (id, v) => Object.assign(document.createElement('input'), { id, value: fmtTime(v), autocomplete: 'off', size: 7 });
     const secs = (x) => { const m = /^\s*(?:(\d+):)?(\d+(?:[.,]\d*)?)\s*$/.exec(x); return m ? (+(m[1] || 0)) * 60 + +m[2].replace(',', '.') : NaN; }; // 1:05.2 or 65.2
@@ -3643,7 +3658,7 @@
     $('#instr').onchange = async (e) => { if (!INSTRUMENTS[e.target.value]) e.target.value = 'basic'; try { await store.put('settings', { key: 'instr', value: e.target.value }); } catch (x) {} };
     $('#btnJoin').onclick = () => joinIdeas();
     $('#btnPart').onclick = () => keepPart();
-    $('#showBars').onchange = () => drawRoll();
+    $('#showBars').onchange = () => { drawRoll(); renderSheet(); };
     $('#welcomeDone').onclick = async () => { core.showWelcome = false; try { await store.put('settings', { key: 'welcomeSeen', value: Date.now() }); } catch (e) {} await renderHome(); };
     $('#welcomeAgain').onclick = async () => { core.showWelcome = true; await renderHome(); $('#welcome').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
     $('#chKey').onchange = chordChange('key'); $('#chBeats').onchange = chordChange('beats'); $('#chPer').onchange = chordChange('per');
@@ -3681,7 +3696,7 @@
       swTaps.push(t);
       const bpm = window.SongLib.tapTempo(swTaps);
       $('#swTap').textContent = bpm ? `Tap tempo: ${bpm}` : `Tap tempo (${swTaps.length}/3)`;
-      if (bpm && bpm >= 30 && bpm <= 260) { chordOpts.bpm = String(bpm); chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); }
+      if (bpm && bpm >= 30 && bpm <= 260) { chordOpts.bpm = String(bpm); chordOpts.picks = {}; renderChords(); renderTab(); drawRoll(); renderSheet(); }
     };
     $('#chCopy').onclick = async () => {
       const text = chordLabel();

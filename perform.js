@@ -118,10 +118,14 @@
     if (location.protocol === 'file:') app = { ok: false, text: 'Opened from a file: Song Catcher cannot save itself for offline use this way. Use its web address.' };
     else if ('serviceWorker' in navigator && navigator.serviceWorker.controller && window.caches) {
       try {
-        const c = await caches.open('song-catcher-' + C.VERSION);
-        const need = ['index.html', 'style.css', 'detect.js', 'songs.js', 'tuner.js', 'app.js', 'library.js', 'perform.js'];
-        const have = await Promise.all(need.map((f) => c.match(f)));
-        app = have.every(Boolean) ? { ok: true, text: 'Song Catcher itself is saved on this device and opens without a connection.' } : { ok: false, text: 'Song Catcher’s offline copy is incomplete. Open it once with a connection and prepare again.' };
+        // The offline copy is named by the version plus a 12-letter stamp of its files (tools/stamp-sw.js); older copies
+        // had the version alone. Look for it by name; opening a name that is not there would only create an empty one.
+        const mine = 'song-catcher-' + C.VERSION;
+        const name = (await caches.keys()).find((k) => k === mine || (k.startsWith(mine + '-') && /^[0-9a-f]{12}$/.test(k.slice(mine.length + 1))));
+        const c = name ? await caches.open(name) : null;
+        const need = ['index.html', 'style.css', 'detect.js', 'songs.js', 'suite.js', 'tuner.js', 'app.js', 'library.js', 'perform.js'];
+        const have = c ? await Promise.all(need.map((f) => c.match(f))) : [];
+        app = c && have.every(Boolean) ? { ok: true, text: 'Song Catcher itself is saved on this device and opens without a connection.' } : { ok: false, text: 'Song Catcher’s offline copy is incomplete. Open it once with a connection and prepare again.' };
       } catch (e) {}
     }
     out.push(app);
@@ -340,10 +344,7 @@
       const entry = { id: L.newId('h'), at: Date.now(), kind: 'performance', text: label };
       const cur = C.lib.current;
       if (cur && cur.id === id) { cur.history.push(entry); await C.lib.saveSong(true); continue; } // the copy open in Write is the one that gets saved
-      const s = await C.store.get('songs', id);
-      if (!s) continue;
-      s.history = (s.history || []).concat(entry);
-      await C.store.put('songs', s);
+      await C.store.edit('songs', id, (s) => { s.history = (s.history || []).concat(entry); });
     }
   }
   async function renderFind() {
@@ -394,6 +395,7 @@
   }
 
   /* ================= tuner ================= */
+  const say = { key: '', at: 0 }; // what the screen reader was last told (see sayReading)
   const tun = { on: false, stream: null, src: null, an: null, timer: 0, target: null, tuning: 'standard', steady: new T.Steady(), buf: null };
   function showTuner() {
     C.show('tuner');
@@ -428,7 +430,9 @@
     // Left the screen, hid the app or started recording while the microphone was being opened: let it go.
     if (C.rec.active || C.view !== 'tuner' || document.visibilityState === 'hidden') { stream.getTracks().forEach((t) => t.stop()); C.audioSession('playback'); return; }
     try { await c.resume(); } catch (e) {}
-    tun.stream = stream; tun.src = c.createMediaStreamSource(stream);
+    tun.stream = stream;
+    try { tun.src = c.createMediaStreamSource(stream); }
+    catch (e) { stopTuner(); C.audioSession('playback'); C.notice('The tuner could not start this device’s audio (' + C.errName(e) + '). The microphone was turned off. Tap Start again.', true); return; }
     // Enough samples for two cycles of the low E string (82 Hz), even on 176.4 or 192 kHz audio interfaces
     tun.an = c.createAnalyser(); tun.an.fftSize = c.sampleRate > 100000 ? 8192 : 4096;
     tun.src.connect(tun.an);
@@ -451,11 +455,24 @@
     tun.on = false; tun.stream = null; tun.src = null; tun.an = null;
     if (was && !C.rec.active) C.audioSession('playback');
     $('#tStart').disabled = false; $('#tStop').disabled = true;
+    say.key = ''; say.at = 0;
     renderReading(null);
+  }
+  // Screen readers hear the tuner only when the note changes or it first reaches "in tune", at most once a
+  // second, instead of every reading (about 16 a second). (GREV SCAT P6)
+  function sayReading(s) {
+    const box = $('#tSay'); if (!box) return;
+    if (!s) return; // a moment of silence between plucks says nothing new
+    const key = s.name + s.octave + (s.inTune ? ' in tune' : '');
+    const now = performance.now();
+    if (key === say.key || now - say.at < 1000) return;
+    say.key = key; say.at = now;
+    box.textContent = s.name + s.octave + (s.inTune ? ', in tune' : s.direction === 'tune up' ? ', too low' : ', too high');
   }
   function renderReading(s, listening) {
     const note = $('#tNote'), cents = $('#tCents'), hint = $('#tHint'), needle = $('#tNeedle'), disp = $('#tDisplay');
     disp.classList.toggle('in-tune', !!(s && s.inTune));
+    sayReading(s);
     if (!s) {
       note.textContent = '–'; cents.textContent = ''; needle.style.transform = 'rotate(0deg)'; needle.classList.add('idle');
       hint.textContent = listening || tun.on ? 'Play one string.' : 'Tap Start and play one string.';
@@ -508,7 +525,7 @@
     $('#mInfo').textContent = `${bpm} beats per minute${sub > 1 ? (sub === 2 ? ', with eighth notes' : ', with triplets') : ''} · ${tempoWord(bpm)}.`;
   }
   // the usual Italian name for a tempo, as printed on sheet music
-  const tempoWord = (b) => (b < 60 ? 'largo (slow)' : b < 76 ? 'adagio (slow)' : b < 108 ? 'andante to moderato (walking pace)' : b < 120 ? 'moderato' : b < 156 ? 'allegro (lively)' : 'presto (fast)');
+  const tempoWord = (b) => (b < 60 ? 'largo (slow)' : b < 76 ? 'adagio (slow)' : b < 108 ? 'andante to moderato (walking pace)' : b < 120 ? 'moderato' : b < 168 ? 'allegro (lively)' : 'presto (fast)'); // presto starts about 168 (GREV SCAT P17)
   function stopMetronome() { clearInterval(met.timer); met.timer = 0; met.on = false; document.querySelectorAll('#mLights .met-light').forEach((x) => x.classList.remove('lit')); }
 
   /* ================= wiring ================= */

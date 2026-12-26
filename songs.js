@@ -1297,6 +1297,27 @@
     dim: 'diminished', '°': 'diminished', dim7: 'diminished-seventh', m7b5: 'half-diminished', 'ø': 'half-diminished', aug: 'augmented', '+': 'augmented', sus4: 'suspended-fourth', sus: 'suspended-fourth', sus2: 'suspended-second',
     6: 'major-sixth', m6: 'minor-sixth', 9: 'dominant-ninth', maj9: 'major-ninth', m9: 'minor-ninth', 5: 'power' };
   const DUR = [[16, 'whole', 0], [12, 'half', 1], [8, 'half', 0], [6, 'quarter', 1], [4, 'quarter', 0], [3, 'eighth', 1], [2, 'eighth', 0], [1, '16th', 0]];
+  /* Spelling-aware key signature. A minor key's relative major is a minor third above, with the
+     letter two steps above; pitch class alone would turn Ebm into F# major instead of Gb major.
+     Theoretical/double-accidental signatures outside the usual fifteen are DO NOT KNOW, not an
+     enharmonic substitution. Returns { fifths, minor, majorName, flats } or null. */
+  L.keySignature = function (key) {
+    const k = key && typeof key === 'object' ? key : L.parseKey(key);
+    if (!k || !Number.isFinite(k.root) || typeof k.name !== 'string') return null;
+    let majorName = k.name;
+    if (k.minor) {
+      const m = /^([A-G])([#b]?)/.exec(k.name);
+      if (!m) return null;
+      const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+      const majorLetter = letters[(letters.indexOf(m[1]) + 2) % 7], target = (k.root + 3) % 12;
+      let accidental = (target - NAT[majorLetter] + 12) % 12;
+      if (accidental > 6) accidental -= 12;
+      if (Math.abs(accidental) > 1) return null;
+      majorName = majorLetter + (accidental === 1 ? '#' : accidental === -1 ? 'b' : '');
+    }
+    const fifths = FIFTHS[majorName];
+    return fifths == null ? null : { fifths, minor: k.minor === true, majorName, flats: fifths < 0 };
+  };
   L.musicXML = function (notes, opts) {
     opts = opts || {};
     notes = (notes || []).filter((n) => Number.isFinite(n.midi) && n.end > n.start).slice().sort((a, b) => a.start - b.start);
@@ -1304,9 +1325,12 @@
     const P = 60 / bpm, step = P / D, perBar = beats * D;
     // the first bar starts at the first note, or on the known beat's bar line before it (a pickup then starts with rests)
     const t0 = !notes.length ? 0 : opts.origin != null ? opts.origin + Math.floor((notes[0].start - opts.origin + 1e-6) / (beats * P)) * beats * P : notes[0].start;
-    const k = L.parseKey(opts.key || '') || { root: 0, minor: false, name: 'C' };
-    const major = k.minor ? (k.root + 3) % 12 : k.root, majName = MAJOR_NAMES[major];
-    const fifths = FIFTHS[majName] != null ? FIFTHS[majName] : 0, flats = fifths < 0;
+    const rawKey = opts.key || '', parsedKey = L.parseKey(rawKey);
+    if (rawKey && !parsedKey) throw new Error('Key signature is DO NOT KNOW for ' + rawKey + '; MusicXML refused');
+    const k = parsedKey || { root: 0, minor: false, name: 'C' };
+    const signature = L.keySignature(k);
+    if (!signature) throw new Error('Key signature is DO NOT KNOW for ' + k.name + '; MusicXML refused');
+    const fifths = signature.fifths, flats = signature.flats;
     // onto the sixteenth grid: each note from its rounded start to its rounded end (at least one step, never past the next note)
     const ev = [];
     notes.forEach((n, i) => {
@@ -1316,7 +1340,7 @@
       const nx = notes[i + 1]; if (nx) e = Math.min(e, Math.max(s + 1, Math.round((nx.start - t0) / step)));
       ev.push({ s, e, midi: Math.round(n.midi) });
     });
-    const chords = (opts.chords || []).map((c) => ({ at: Math.max(0, Math.round((c.start - t0) / step)), p: L.parseChord(c.chord), name: c.chord })).filter((c) => c.p);
+    const chords = (opts.chords || []).map((c) => ({ at: Math.max(0, Math.round((c.start - t0) / step)), p: L.parseChord(c.chord), name: c.chord })).filter((c) => c.p).sort((a, b) => a.at - b.at);
     const end = ev.length ? Math.ceil(ev[ev.length - 1].e / perBar) * perBar : perBar;
     // the timeline in pieces that never cross a bar line: notes (tied across bars) and rests
     const items = []; let t = 0;
@@ -1337,11 +1361,12 @@
       return `<note><pitch><step>${sp.step}</step>${sp.alter ? `<alter>${sp.alter}</alter>` : ''}<octave>${sp.octave}</octave></pitch><duration>${d[0]}</duration>` +
         ties.map((x) => `<tie type="${x}"/>`).join('') + `<type>${type}</type>${dot}` + (ties.length ? `<notations>${ties.map((x) => `<tied type="${x}"/>`).join('')}</notations>` : '') + '</note>';
     };
-    const harmony = (c) => {
+    const harmony = (c, offset) => {
       const r = (flats ? FLAT : SHARP)[c.p.root], q = String(c.p.quality).replace(/[()]/g, ''), kind = KINDS[q] || (/^m(?!aj)/.test(q) ? 'minor' : 'major');
       const bass = c.p.bass != null ? (flats ? FLAT : SHARP)[c.p.bass] : '';
       return `<harmony><root><root-step>${r[0]}</root-step>${r.length > 1 ? `<root-alter>${r[1] === 'b' ? -1 : 1}</root-alter>` : ''}</root><kind text="${XML_ESC(q)}">${kind}</kind>` +
-        (bass ? `<bass><bass-step>${bass[0]}</bass-step>${bass.length > 1 ? `<bass-alter>${bass[1] === 'b' ? -1 : 1}</bass-alter>` : ''}</bass>` : '') + '</harmony>';
+        (bass ? `<bass><bass-step>${bass[0]}</bass-step>${bass.length > 1 ? `<bass-alter>${bass[1] === 'b' ? -1 : 1}</bass-alter>` : ''}</bass>` : '') +
+        (offset > 0 ? `<offset sound="yes">${offset}</offset>` : '') + '</harmony>';
     };
     let body = '', bar = -1, noteCount = 0;
     for (const it of items) {
@@ -1353,8 +1378,9 @@
         if (b === 0) body += `<attributes><divisions>${D}</divisions><key><fifths>${fifths}</fifths><mode>${k.minor ? 'minor' : 'major'}</mode></key><time><beats>${beats}</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>` +
           `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;
       }
-      // chord symbols that fall within this piece go before it
-      for (const c of chords) if (c.at >= it.a && c.at < it.b && !c.done) { body += harmony(c); c.done = true; }
+      // The cursor is at the start of this note/rest (and within its measure).
+      // MusicXML harmony offsets preserve chord onsets inside held notes/rests.
+      for (const c of chords) if (c.at >= it.a && c.at < it.b && !c.done) { body += harmony(c, c.at - it.a); c.done = true; }
       // split the length into note values that exist (with ties between them)
       let len = it.b - it.a; const parts = [];
       while (len > 0) { const d = DUR.find((x) => x[0] <= len); parts.push(d[0]); len -= d[0]; }
@@ -1366,7 +1392,7 @@
       `<score-partwise version="4.0"><work><work-title>${title}</work-title></work><identification><encoding><software>Song Catcher</software></encoding>` +
       `<miscellaneous><miscellaneous-field name="note">Transcribed from a recording by Song Catcher: pitches as corrected; rhythm rounded to sixteenth notes at ${bpm} BPM.</miscellaneous-field></miscellaneous></identification>` +
       `<part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list><part id="P1">${body}</part></score-partwise>\n`;
-    return { xml, measures: bar + 1, notes: noteCount, bpm, beats };
+    return { xml, measures: bar + 1, notes: noteCount, bpm, beats, scoreOriginSeconds: t0 };
   };
 
   /* Which harmonica fits a song key in a given position (1st: straight harp; 2nd: cross harp,

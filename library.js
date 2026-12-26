@@ -181,12 +181,23 @@
   // screen never puts an older copy over something another screen saved meanwhile (a logged show,
   // a recording added from Capture, a "Copy checked" mark).
   let current = null, dirty = false, saveTimer = null, previewTimer = null, lastSongId = null, taps = [];
+  let storedRevision = null, localRevision = null, savePromise = null;
+  const SONG_METADATA = new Set(['exportRequestedAt', 'exportRequestedKey', 'verifiedAt', 'verifiedKey', 'lastOpenedAt']);
+  function songRevision(song) {
+    return JSON.stringify(Object.keys(song).filter(k => !SONG_METADATA.has(k)).sort().map(k => [k, song[k]]));
+  }
+  function adoptStoredSong(song) {
+    storedRevision = songRevision(song);
+    current = L.normalizeSong(song);
+    localRevision = songRevision(current);
+    dirty = false;
+  }
   async function openSong(id) {
     if (practice) closePractice(); // the practice player belongs to the song it was opened from
-    if (current) await saveSong();
+    if (current && !await saveSong()) return;
     const s = await songsStore.get(id);
     if (!s) { C.notice('That song could not be found.'); return; }
-    current = L.normalizeSong(s); dirty = false;
+    adoptStoredSong(s);
     lastSongId = id;
     await loadLayout();
     fillWrite();
@@ -205,12 +216,63 @@
     saveTimer = setTimeout(saveSong, 400);
     if (what === 'status') renderStatus();
   }
+  function downloadSongRecovery(song) {
+    C.download(new Blob([JSON.stringify({ format: 'song-catcher-recovery-song', song }, null, 2)],
+      { type: 'application/json' }), C.safeName(song.title) + ' - recovery song.json');
+  }
+  async function commitSong(editor, snapshot, revision, expectedRevision) {
+    let conflict = false;
+    try {
+      await C.txn(['songs'], (t) => {
+        const songs = t.objectStore('songs'), r = songs.get(snapshot.id);
+        r.onsuccess = () => {
+          const latest = r.result;
+          if (!latest || songRevision(latest) !== expectedRevision) { conflict = true; return; }
+          for (const k of SONG_METADATA) {
+            if (Object.prototype.hasOwnProperty.call(latest, k)) snapshot[k] = latest[k];
+            else delete snapshot[k];
+          }
+          songs.put(snapshot);
+        };
+      });
+      if (conflict) throw new Error('conflict');
+      if (current !== editor) return false;
+      storedRevision = songRevision(snapshot);
+      localRevision = revision;
+      dirty = songRevision(editor) !== localRevision;
+      $('#wSave').textContent = dirty ? 'Saving…' : '✓ Saved on this device';
+      renderStatus();
+      return true;
+    } catch (e) {
+      if (current === editor) {
+        dirty = true;
+        $('#wSave').textContent = 'Not saved';
+        C.notice(conflict
+          ? 'This song was changed or removed in another tab. Your draft is still here. Download a recovery song before leaving.'
+          : 'Song Catcher could not save this song on this device (' + C.errName(e) + '). Download a recovery song to be safe.', true,
+          [{ label: 'Download recovery song', fn: () => downloadSongRecovery(editor) }]);
+        renderStatus();
+      }
+      return false;
+    }
+  }
   async function saveSong(force) {
     clearTimeout(saveTimer);
-    if (!current || (!dirty && !force)) return;
-    try { await songsStore.put(current); dirty = false; $('#wSave').textContent = '✓ Saved on this device'; }
-    catch (e) { $('#wSave').textContent = 'Not saved'; C.notice('Song Catcher could not save this song on this device (' + C.errName(e) + '). Download a song copy to be safe.', true); }
-    renderStatus();
+    const editor = current;
+    if (!editor) return true;
+    while (current === editor) {
+      if (savePromise) {
+        if (!await savePromise) return false;
+        continue;
+      }
+      if (!dirty && !force) return true;
+      const revision = songRevision(editor);
+      if (revision === localRevision) { dirty = false; $('#wSave').textContent = '✓ Saved on this device'; return true; }
+      savePromise = commitSong(editor, structuredClone(editor), revision, storedRevision).finally(() => { savePromise = null; });
+      if (!await savePromise) return false;
+      force = false;
+    }
+    return false;
   }
   function renderStatus() {
     if (!current) return;
@@ -476,7 +538,7 @@
       el('p', { class: 'muted small' }, 'Slower speeds keep the pitch, for learning a part; Set A and Set B loop the stretch between them. ', el('button', { class: 'link', onclick: logIt }, 'Log this practice')));
     draw();
   }
-  async function openIdeaFromSong(id) { stopPlayer(); await saveSong(); await C.openIdea(id); }
+  async function openIdeaFromSong(id) { stopPlayer(); if (await saveSong()) await C.openIdea(id); }
   function closePractice() { stopPlayer(); if (player) URL.revokeObjectURL(player.src); player = null; practice = null; renderPractice(); }
   async function linkIdea(id) {
     if (!current.recordingIds.includes(id)) { current.recordingIds.push(id); const i = await C.store.get('ideas', id); addHistory('recording', `Attached recording “${i ? i.title : id}”`); }
@@ -497,7 +559,7 @@
   }
   async function recordScratch() {
     stopPlayer(); // one thing uses the sound at a time
-    await saveSong();
+    if (!await saveSong()) return;
     pendingScratch = current.id; scratchStarting = true;
     await C.startRecording();
     scratchStarting = false;
@@ -811,7 +873,7 @@
       el('button', { onclick: () => addIdeaToSong(idea) }, 'Add to a song…'));
   }
   async function makeSongFromIdea(idea) {
-    await C.saveNow();
+    if (!await C.saveNow()) return;
     const s = L.newSong({ title: idea.title, recordingIds: [idea.id], readiness: 'writing', source: { kind: 'idea', ideaId: idea.id } });
     s.authorship = 'original'; // a melody Jason caught himself
     const k = L.keyCandidates(idea.notes || []);
@@ -838,12 +900,28 @@
      than what other screens have stored since), and Write's copy follows: replaced by the stored one
      when it has no unsaved changes, otherwise given the same change so its next save keeps it. */
   async function editStoredSong(id, change) {
-    const s = await songsStore.get(id);
-    if (!s || change(s) === false) return s;
-    s.updatedAt = Date.now();
-    await songsStore.put(s);
-    if (current && current.id === id) { if (dirty) change(current); else current = L.normalizeSong(JSON.parse(JSON.stringify(s))); }
-    return s;
+    if (current && current.id === id && savePromise) await savePromise;
+    let saved = null, previous = null;
+    await C.txn(['songs'], (t) => {
+      const songs = t.objectStore('songs'), r = songs.get(id);
+      r.onsuccess = () => {
+        const s = r.result;
+        if (!s) return;
+        previous = songRevision(s);
+        if (change(s) === false) { saved = s; return; }
+        s.updatedAt = Date.now();
+        songs.put(s);
+        saved = s;
+      };
+    });
+    if (saved && current && current.id === id) {
+      if (!dirty) adoptStoredSong(saved);
+      else if (storedRevision === previous) {
+        change(current);
+        storedRevision = songRevision(saved);
+      }
+    }
+    return saved;
   }
 
   /* ================= wiring ================= */
@@ -882,41 +960,42 @@
     $('#wLogNote').onclick = () => { const t = $('#wHistNote').value.trim(); if (!t) return; addHistory('note', t); $('#wHistNote').value = ''; changed(); renderHistory(); };
     $('#wDelete').onclick = deleteSong;
     $('#wCopy').onclick = async () => {
-      await saveSong();
+      const id = current.id, saved = await saveSong(); // not saved (a full device, say): the copy is made from the screen, so the words still get out
+      if (!current || current.id !== id) return;
       let omitPrivate = false;
       if ((current.privateNotes || '').trim()) {
         const r = await modal('Include the private notes?', 'This song has private notes. Include them if the copy is for you, to keep or to move to another device. Leave them out if the copy is for someone else.', [{ label: 'Include them (a copy for me)', value: 'keep', primary: true }, { label: 'Leave them out (to share)', value: 'omit' }, { label: 'Cancel', value: null }]);
         if (!r) return;
         omitPrivate = r === 'omit';
       }
-      await C.exportSongCopy(current.id, { omitPrivate });
-      const s = await songsStore.get(current.id); current.exportRequestedAt = s.exportRequestedAt; current.exportRequestedKey = s.exportRequestedKey; renderStatus(); };
+      await C.exportSongCopy(id, { omitPrivate, onScreen: saved ? null : structuredClone(current) });
+      const s = await songsStore.get(id);
+      if (s && current && current.id === id) { current.exportRequestedAt = s.exportRequestedAt; current.exportRequestedKey = s.exportRequestedKey; renderStatus(); } };
     $('#wPrint').onclick = () => { const a = performArr(current); const v = L.arrangementView(a); doPrint([{ title: current.title, text: current.draft, setup: setupLine(current, a), shift: v.shiftForShapes, flats: L.prefersFlats(v.shapesKey), arrangement: a }]); };
-    $('#wPerform').onclick = async () => { await saveSong(); if (C.tabs.stageSong) C.tabs.stageSong(current.id); };
+    $('#wPerform').onclick = async () => { if (await saveSong() && C.tabs.stageSong) C.tabs.stageSong(current.id); };
   });
   C.tabs.songs = showSongs;
   C.tabs.write = (id) => showWrite(id);
-  C.beforeLeave = async () => { if (current) await saveSong(); stopPlayer(); return true; };
-  C.beforeReload = async () => { if (current) await saveSong(); };
+  C.beforeLeave = async () => { if (current && !await saveSong()) return false; stopPlayer(); return true; };
+  C.beforeReload = () => saveSong();
   C.onOpenIdea.push(renderIdeaSong);
   C.onRecordStart.push(() => { if (!scratchStarting) pendingScratch = null; }); // an ordinary recording is never a scratch take
   C.onRecorded.push(async (idea) => {
     if (!pendingScratch) return;
-    const s = await songsStore.get(pendingScratch);
+    const id = pendingScratch;
     pendingScratch = null;
-    if (!s) return;
-    s.recordingIds.push(idea.id);
-    s.history.push({ id: L.newId('h'), at: Date.now(), kind: 'recording', text: `Scratch take “${idea.title}” recorded` });
-    s.updatedAt = Date.now();
-    await songsStore.put(s);
-    if (current && current.id === s.id) current = L.normalizeSong(s);
+    await editStoredSong(id, (s) => {
+      if (s.recordingIds.includes(idea.id)) return false;
+      s.recordingIds.push(idea.id);
+      s.history.push({ id: L.newId('h'), at: Date.now(), kind: 'recording', text: 'Scratch take “' + idea.title + '” recorded' });
+    });
   });
   C.onShow.push((v, why) => { if (why === 'checked' && v === 'write' && current) songsStore.get(current.id).then((s) => { if (s) { current.verifiedAt = s.verifiedAt; current.verifiedKey = s.verifiedKey; renderStatus(); } }); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && current) saveSong(); });
 
   /* Chords suggested on the Capture screen go into the spare lines of a song this idea belongs to
      (never into the draft: the writer decides what to use). */
-  async function addChordsToSong(idea, text) {
+  async function addChordsToSong(idea, text, what = 'Chord suggestions from') {
     const linked = (await songsStore.all()).filter((s) => s.recordingIds.includes(idea.id)).sort((a, b) => a.title.localeCompare(b.title));
     if (!linked.length) { C.notice('This idea is not part of a song yet. Use “Make it a song” or “Add to a song…” above, then add the chords.'); return false; }
     let id = linked[0].id;
@@ -928,7 +1007,7 @@
     }
     const s = await editStoredSong(id, (x) => {
       x.spare = (x.spare && x.spare.trim() ? x.spare.replace(/\s+$/, '') + '\n\n' : '') + text;
-      x.history.push({ id: L.newId('h'), at: Date.now(), kind: 'note', text: `Chord suggestions from the captured idea “${idea.title}” added to the spare lines` });
+      x.history.push({ id: L.newId('h'), at: Date.now(), kind: 'note', text: `${what} the captured idea “${idea.title}” added to the spare lines` });
     });
     if (!s) { C.notice('That song could not be found.'); return false; }
     C.notice(`Added to the spare lines of “${s.title}” (under Spare lines and alternate verses in Write). Nothing in its lyrics was changed.`, false, [{ label: 'Open it', fn: () => C.navigate('write', s.id) }]);

@@ -991,9 +991,13 @@
   /* ================= wiring ================= */
   C.onWire.push(() => {
     $('#newSong').onclick = () => newSong();
+    $('#writeNew').onclick = () => newSong();
+    $('#writePick').onclick = () => C.navigate('songs');
     $('#fileSongList').onchange = (e) => { startImport(e.target.files[0]); e.target.value = ''; };
     $('#songSearch').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderSongList, 150); };
     $('#fltAuthor').onchange = renderSongList; $('#fltReady').onchange = renderSongList;
+    // a new song's stand-in title is replaced by what is typed, wherever the box is tapped; a real title is left alone
+    $('#wTitle').onclick = (e) => { if (e.target.value === 'New song') e.target.select(); };
     $('#wTitle').oninput = (e) => { current.title = e.target.value.trim() || 'Untitled song'; changed(); };
     // syllable counts in the preview (a writing aid; never on stage or in print), remembered on this device
     $('#wSyl').onchange = async () => { renderPreview(); try { await C.store.put('settings', { key: 'syllables', value: $('#wSyl').checked }); } catch (e) {} };

@@ -292,6 +292,7 @@
     <div class="sw-tempo"><span id="swTempoWords" class="small"></span> <span id="swTempoChips" class="sw-chips"></span> <button type="button" id="swTap" class="sw-tap">Tap tempo</button></div>
     <p id="chInfo" class="muted small"></p>
     <div id="chStrip" class="chord-strip" role="group" aria-label="Chords by bar"></div>
+    <p id="chKeep" class="msg small" role="status" hidden></p>
     <div class="buttons">
       <button id="chPlayRec">&#9654; Your recording + chords</button>
       <button id="chPlayNotes">&#9654; Notes + chords</button>
@@ -395,7 +396,13 @@
 
 <!-- WRITE: one song -->
 <main id="write" class="view" hidden>
-  <p id="writeNone" class="card muted">No song chosen. Pick one in Songs, or start a new one there.</p>
+  <div id="writeNone" class="card">
+    <p class="muted">No song is open.</p>
+    <div class="row">
+      <button id="writeNew" class="primary">Start a new song</button>
+      <button id="writePick">Choose a song</button>
+    </div>
+  </div>
   <div id="writeSong" hidden>
     <section class="card head">
       <div class="row-between wrap">

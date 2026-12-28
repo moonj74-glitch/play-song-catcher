@@ -1,7 +1,7 @@
 /* Song Catcher — Stage 1 prototype app. No build step, no dependencies. */
 (() => {
   'use strict';
-  const VERSION = '0.10.9-draft-code-check';
+  const VERSION = '0.10.11-draft-newcomer';
   const $ = (s) => document.querySelector(s);
   /* What the other parts of the app (library.js, perform.js) can use and hook into. */
   const core = {
@@ -2245,6 +2245,18 @@
       k.classList.toggle('playing', !!playN && playN.midi === m);
     });
   }
+  /* The engine hears one note at a time. With chords or a second voice underneath, it still names a note for every
+     moment, but is less sure of each. In 192 made-up recordings the average sureness was 0.97 or more for one voice
+     (vibrato, scoops, echo and hiss included) and 0.89 to 0.96 with chords or a second singer mixed in. Quiet chords
+     and strumming alone are not caught, so an imported recording also gets a plain sentence in renderAnaInfo.
+     Notes the person has checked are left out. */
+  function unsureTake(i) {
+    if (!i.analyzedAt) return false;
+    let t = 0, s = 0, n = 0; const seen = new Set();
+    for (const x of i.notes) if (!x.edited && Number.isFinite(x.conf)) { const d = Math.max(0, x.end - x.start); t += d; s += d * x.conf; n++; seen.add(x.conf); }
+    // the same figure on every note was filled in, not measured (ideas from the first versions): nothing is said about those
+    return n >= 4 && seen.size > 1 && t > 0 && s / t < 0.95;
+  }
   function renderMsg() {
     const m = $('#analysisMsg');
     if (!cur.audioEl) {
@@ -2259,6 +2271,9 @@
     } else if (cur.idea.analyzedAt && !cur.idea.notes.length) {
       m.hidden = false;
       m.textContent = 'No clear notes were found. Your recording is saved. Try moving the detection slider toward “More notes” and detecting again, or record closer to the microphone.';
+    } else if (unsureTake(cur.idea)) {
+      m.hidden = false;
+      m.textContent = 'Check these notes by ear: many of them may be wrong. The app had trouble telling the notes apart. That happens when several notes sound at once, such as chords, harmonies or a band, or when the voice is far from the microphone. For the best result, record the melody alone, one note at a time.';
     } else m.hidden = true;
   }
   /* Sizes a canvas to w x h screen pixels, sharp on high-resolution screens but never larger than
@@ -2450,7 +2465,8 @@
     const i = cur.idea;
     const t = i.tuningCents;
     let s = i.analyzedAt ? takeSummary(i.notes, i.duration) : '';
-    if (i.analyzedAt) s += Math.abs(t) < 8 ? 'Your singing was close to standard pitch. ' : `Your singing was about ${Math.abs(t)} cents ${t > 0 ? 'sharp' : 'flat'} overall; notes are adjusted for that. `;
+    if (i.analyzedAt && i.source === 'import') s += 'The app finds one melody. If this recording also has chords, harmonies or a band in it, expect wrong notes. ';
+    if (i.analyzedAt && i.notes.length) s += Math.abs(t) < 8 ? 'The tuning is close to standard pitch. ' : `The tuning is about ${Math.abs(t)} cents ${t > 0 ? 'sharp' : 'flat'} overall; notes are adjusted for that. `;
     if (i.analyzedAt && i.driftCents >= 25) s += `Your pitch drifted by about ${i.driftCents} cents over the recording (normal when singing without accompaniment); the notes follow the drift, so the melody stays in the key you started in. `;
     s += 'Lighter notes are ones the app was less sure about. Detecting again keeps every note you checked exactly where you left it, and never brings back a note you deleted.';
     $('#anaInfo').textContent = s;
@@ -2726,12 +2742,16 @@
     $('#chPlayRec').disabled = !enough || !cur.audioEl;
     const strip = $('#chStrip'); strip.innerHTML = '';
     renderSongwriting(r);
-    if (!enough) { $('#chInfo').textContent = 'Chord suggestions need at least four notes.'; return; }
+    if (!enough) { $('#chKeep').hidden = true; $('#chInfo').textContent = 'Chord suggestions need at least four notes.'; return; }
     const ends = SC.pitchClass(notes[notes.length - 1].midi);
     $('#chInfo').textContent = `Key ${r.key.endsWith('m') ? r.key.slice(0, -1) + ' minor' : r.key + ' major'}` +
       (r.keyUncertain ? ` (a guess: ${r.keyCandidates.reason || 'several keys fit'}${r.keyByEnding ? `; chosen because the melody ends on ${ends}` : ''})` : '') + '. ' +
       (sungBeat() ? `${r.bpm} beats per minute, the beat you sang to, with bars of ${chordOpts.beats} counted from the start of the recording. ` : r.bpm ? `About ${r.bpm} beats per minute${r.bpmUncertain ? ` (a guess${r.tempoReason ? ': ' + r.tempoReason : ''})` : ''}, bars of ${chordOpts.beats} beats from the first note. ` : 'No steady beat found, so a chord every 2 seconds. ') +
       'Tap a chord to try the next suggestion. These are suggestions, worked out again each time; to keep them, add them to the song.';
+    const picked = r.segments.filter((x) => x.picked).length, kept = $('#chKeep');
+    const safe = picked && chordOpts.kept === chordText(r); // these very chords were just added to a song
+    kept.hidden = !picked || !!safe;
+    kept.textContent = picked && !safe ? `Not saved yet: ${picked === 1 ? 'the chord you chose' : `the ${picked} chords you chose`} will be gone when you leave this idea. To keep ${picked === 1 ? 'it' : 'them'}, tap “Add to the song” below.` : '';
     r.segments.forEach((sg, i) => {
       const bar = chordOpts.per === 'half' ? `${Math.floor(i / 2) + 1}${i % 2 ? '½' : ''}` : String(i + 1);
       const b = document.createElement('button');
@@ -3673,7 +3693,8 @@
       const editor = cur, text = chordLabel();
       if (!await saveNow()) return;
       if (cur !== editor) { notice('Chord copy cancelled because you left the editor. Reopen the idea to try again.'); return; }
-      await core.lib.addChordsToSong(editor.idea, text);
+      const list = chordText(chordResult());
+      if (await core.lib.addChordsToSong(editor.idea, text) && cur === editor) { chordOpts.kept = list; renderChords(); }
     };
     // Moods: one tap chooses a mood and plays it (with the notes or your recording); a tap on the one playing stops it
     for (const b of document.querySelectorAll('#swMoods .sw-mood')) b.onclick = () => {

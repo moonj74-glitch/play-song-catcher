@@ -17,7 +17,9 @@
   /* ================= setlists ================= */
   // setDirty: the setlist on this screen has changes not saved yet. Only then is it written, so an unchanged copy never goes
   // over what another tab saved meanwhile. setBase: the stored setlist's time stamp when it was last read or written here.
-  let set = null, setTimer = null, setDirty = false, setEdits = 0, setBase = null, setTail = Promise.resolve(true), stageShapes = false;
+  let set = null, setTimer = null, setDirty = false, setEdits = 0, setBase = null, setSaving = null, setTail = Promise.resolve(true), stageShapes = false;
+  C.leftKinds.setlists = { revision: (s) => String(s.updatedAt), meta: [], name: 'name', prefix: 'set' };
+  C.onLeaving.push((gone) => { if (set && setDirty) C.keepLeft('setlists', set, [String(setBase), setSaving], gone); saveSetNow(); });
   const adoptSet = (s) => { clearTimeout(setTimer); set = s || null; setDirty = false; setBase = s ? s.updatedAt : null; };
   C.onReady.push(async () => { try { const st = await C.store.get('settings', 'stageShapes'); stageShapes = !!(st && st.value); } catch (e) {} });
   async function showPerform() {
@@ -56,25 +58,26 @@
   function saveSetNow() { clearTimeout(setTimer); return setTail = setTail.then(saveSetInner); } // one save at a time
   async function saveSetInner() {
     if (!set || !setDirty) return true;
-    const mine = set, edits = setEdits, base = setBase;
-    let clash = false; const was = [mine.id, mine.name];
+    const mine = set, edits = setEdits, base = setBase, stamp = set.updatedAt;
+    let clash = null; const was = mine.id;
     try {
       await C.txn(['setlists'], (t) => {
         const st = t.objectStore('setlists'), r = st.get(mine.id);
         r.onsuccess = () => {
           // Changed in another tab since it was opened here: neither copy may go over the other, so this one is kept
           // beside it as a setlist of its own.
-          if (r.result && r.result.updatedAt !== base) { clash = true; mine.id = L.newId('set'); mine.name += ' (my changes)'; }
-          st.put(mine);
+          if (r.result && r.result.updatedAt !== base && r.result.updatedAt !== stamp) clash = { id: L.newId('set'), name: mine.name + ' (my changes)' };
+          setSaving = String(mine.updatedAt);
+          st.put(clash ? Object.assign({}, mine, clash) : mine);
         };
       });
     } catch (e) {
-      if (clash) { mine.id = was[0]; mine.name = was[1]; }
       if (set === mine) C.notice(`This setlist could not be saved on this device (${C.errName(e)}). Your changes are only on this screen: keep it open, make some room, and change it again.`, true);
       return false;
     }
+    if (clash) Object.assign(mine, clash);
     if (set === mine) {
-      setBase = mine.updatedAt; if (setEdits === edits) setDirty = false;
+      setBase = mine.updatedAt; if (setEdits === edits) { setDirty = false; C.dropLeft('setlists', was); }
       if (clash) { $('#sName').value = mine.name; C.notice('This setlist was also changed in another tab. Both are kept: your changes are in “' + mine.name + '”.', true); }
     }
     return true;
@@ -195,7 +198,7 @@
     if (!ok) return;
     clearTimeout(setTimer); // a pending save must not bring the deleted setlist back
     await setTail; // a save already under way finishes first
-    await sets.del(set.id); adoptSet(null); $('#setEdit').hidden = true;
+    await sets.del(set.id); C.dropLeft('setlists', set.id); adoptSet(null); $('#setEdit').hidden = true;
     try { await C.lib.pruneFiles(); } catch (e) {}
     await renderSetlists();
   }

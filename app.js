@@ -1,12 +1,12 @@
 /* Song Catcher — Stage 1 prototype app. No build step, no dependencies. */
 (() => {
   'use strict';
-  const VERSION = '0.10.11-draft-newcomer';
+  const VERSION = '0.10.13-draft-words-kept';
   const $ = (s) => document.querySelector(s);
   /* What the other parts of the app (library.js, perform.js) can use and hook into. */
   const core = {
     VERSION, performing: false, view: '', tabs: {},
-    onWire: [], onReady: [], onShow: [], onRecordStart: [], onRecorded: [], onOpenIdea: [], onIdeaDeleted: [],
+    onWire: [], onReady: [], onLeaving: [], onShow: [], onRecordStart: [], onRecorded: [], onOpenIdea: [], onIdeaDeleted: [],
   };
   window.SCCore = core;
   const fmtTime = (s) => { s = Math.max(0, s || 0); const d = s < 600 ? 1 : 0; const t = +s.toFixed(d), m = Math.floor(t / 60), r = +(t - m * 60).toFixed(d); return m + ':' + (r < 10 ? '0' : '') + r.toFixed(d); };
@@ -100,6 +100,60 @@
       r.onerror = () => rej(r.error);
     }),
   };
+
+  /* ================= the last change when the page is left =================
+     A save has to read the stored record before it writes, and a page that is closed, reloaded or left does not live
+     to see the answer: the newest words were lost. So whatever is not saved yet is also put, in one step that needs no
+     answer, into this small store. The save goes on as usual and clears it. What is still there the next time Song
+     Catcher opens is put back: into its record when that is unchanged since, otherwise beside it as a copy. */
+  const LEFT = 'song-catcher-left.', LEFT_PAGE = uid('page');
+  const leftKinds = {}; // kind: { revision(record), meta: fields the stored record decides, name: the title's field, prefix }
+  function leftTag(text) { // a short mark for "the record this change was made to"
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36) + '-' + text.length;
+  }
+  const leftKey = (kind, id) => LEFT + kind + '.' + id + '.' + LEFT_PAGE;
+  // bases: the stored record this change was made to, and the one an earlier save still under way will leave there
+  function keepLeft(kind, record, bases, gone) {
+    try { localStorage.setItem(leftKey(kind, record.id), JSON.stringify({ v: 1, kind, base: bases.filter((x) => x != null).map(leftTag), gone: !!gone, record })); } catch (e) { /* no room or not allowed: the ordinary save is all there is */ }
+  }
+  function dropLeft(kind, id) { try { localStorage.removeItem(leftKey(kind, id)); } catch (e) {} }
+  function leftKeys() { try { return Object.keys(localStorage).filter((k) => k.startsWith(LEFT)); } catch (e) { return []; } }
+  const readLeft = (k) => { try { const o = JSON.parse(localStorage.getItem(k)); return o && o.v === 1 && leftKinds[o.kind] && Array.isArray(o.base) && o.record && typeof o.record.id === 'string' ? o : null; } catch (e) { return null; } };
+  // Returns the names of the copies made beside a record that had changed meanwhile.
+  async function recoverLeft() {
+    let keys = leftKeys();
+    if (!keys.length) return [];
+    // A page that was only hidden may still be alive and saving: give it a moment to clear its own.
+    if (keys.some((k) => { const o = readLeft(k); return o && !o.gone; })) { await new Promise((r) => setTimeout(r, 700)); keys = leftKeys(); }
+    const copies = [];
+    for (const k of keys) {
+      const o = readLeft(k);
+      if (!o) { try { localStorage.removeItem(k); } catch (e) {} continue; }
+      const kind = leftKinds[o.kind], rec = o.record, stores = o.kind === 'ideas' ? ['ideas', 'audio'] : [o.kind];
+      let copied = '';
+      try {
+        await txn(stores, (t) => {
+          const st = t.objectStore(o.kind), r = st.get(rec.id);
+          r.onsuccess = () => {
+            const at = r.result ? kind.revision(r.result) : null;
+            if (at !== null && at === kind.revision(rec)) return; // its own save got through after all
+            if (at !== null && o.base.includes(leftTag(at))) {
+              for (const f of kind.meta) { if (Object.prototype.hasOwnProperty.call(r.result, f)) rec[f] = r.result[f]; else delete rec[f]; }
+              st.put(rec); return;
+            }
+            const was = rec.id; rec.id = uid(kind.prefix); rec[kind.name] = (rec[kind.name] || '') + ' (my last changes)'; copied = rec[kind.name];
+            st.put(rec);
+            if (o.kind === 'ideas') { const au = t.objectStore('audio'), a = au.get(was); a.onsuccess = () => { if (a.result) au.put(a.result, rec.id); }; }
+          };
+        });
+        try { localStorage.removeItem(k); } catch (e) {}
+        if (copied) copies.push(copied);
+      } catch (e) { /* kept for the next time Song Catcher opens */ }
+    }
+    return copies;
+  }
 
   async function askPersistence() {
     try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch (e) { /* not supported */ }
@@ -1671,6 +1725,7 @@
   // stored values even when an older tab has an otherwise current melody.
   const IDEA_METADATA = new Set(['lastOpenedAt', 'audioCrc', 'audioSize', 'audioSha256',
     'exportRequestedAt', 'exportRequestedKey', 'verifiedAt', 'verifiedKey']);
+  leftKinds.ideas = { revision: ideaRevision, meta: IDEA_METADATA, name: 'title', prefix: 'idea' };
   function ideaRevision(idea) {
     return JSON.stringify(Object.keys(idea).filter(k => !IDEA_METADATA.has(k)).sort().map(k => [k, idea[k]]));
   }
@@ -1975,7 +2030,8 @@
         const ideas = t.objectStore('ideas'), r = ideas.get(snapshot.id);
         r.onsuccess = () => {
           const latest = r.result;
-          if (!latest || ideaRevision(latest) !== editor.storedRevision) { conflict = true; return; }
+          const at = latest && ideaRevision(latest);
+          if (!latest || (at !== editor.storedRevision && at !== localRevision)) { conflict = true; return; } // (the same change already stored is no conflict)
           for (const k of IDEA_METADATA) {
             if (Object.prototype.hasOwnProperty.call(latest, k)) snapshot[k] = latest[k];
             else delete snapshot[k];
@@ -1988,6 +2044,7 @@
       editor.localRevision = localRevision;
       const all = ideaRevision(editor.idea) === localRevision;
       if (cur === editor) { renderSaveState(all ? 'saved' : 'saving'); if (all) editsStored(); }
+      if (all) dropLeft('ideas', snapshot.id);
       return true;
     } catch (e) {
       if (cur === editor) {
@@ -2011,10 +2068,11 @@
       }
       editor.idea.view.scroll = $('#rollScroll').scrollLeft;
       const localRevision = ideaRevision(editor.idea);
-      if (localRevision === editor.localRevision) { editsStored(); return true; }
+      if (localRevision === editor.localRevision) { editsStored(); dropLeft('ideas', editor.idea.id); return true; }
       renderSaveState('saving');
+      editor.savingRevision = localRevision;
       editor.savePromise = commitEditor(editor, structuredClone(editor.idea), localRevision)
-        .finally(() => { editor.savePromise = null; });
+        .finally(() => { editor.savePromise = null; editor.savingRevision = null; });
       if (!await editor.savePromise) return false;
     }
     return false;
@@ -3841,9 +3899,16 @@
     });
     // Leaving the page (switching apps, locking the phone): store what is held in memory at once,
     // because a phone may close a page in the background without warning.
-    const leaving = () => { if (Rec.active) flushRec(); saveNow(); };
+    let gone = false; // the page is being taken down (browsers say so before they say "hidden"), not only out of sight
+    const leaving = () => {
+      if (Rec.active) flushRec();
+      if (cur && ideaRevision(cur.idea) !== cur.localRevision) keepLeft('ideas', cur.idea, [cur.storedRevision, cur.savingRevision], gone);
+      saveNow();
+      for (const f of core.onLeaving) { try { f(gone); } catch (e) { console.error(e); } }
+    };
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leaving(); });
-    window.addEventListener('pagehide', leaving);
+    window.addEventListener('pagehide', () => { gone = true; leaving(); });
+    window.addEventListener('pageshow', () => { gone = false; });
     window.addEventListener('resize', () => { if (cur && !$('#edit').hidden) renderAll(); });
     setupRoll();
   }
@@ -3895,6 +3960,7 @@
       return;
     }
     try { await migrate(); } catch (e) {}
+    const leftCopies = await recoverLeft();
     try { // the beat to sing to and the playback sound, as last chosen on this device
       const rb = await store.get('settings', 'recBeat');
       if (rb && rb.value && validBeat({ bpm: rb.value.bpm, beats: rb.value.beats })) { $('#recBeat').value = String(rb.value.bpm); $('#recBeats').value = String(rb.value.beats); }
@@ -3904,6 +3970,7 @@
     } catch (e) {}
     await renderHome();
     show('home');
+    if (leftCopies.length) notice('Your last changes were kept, but what they belong to had been changed or removed in another tab. They are beside it as ' + quoteList(leftCopies) + '.', true);
     for (const f of core.onReady) { try { await f(); } catch (e) { console.error(e); } } // e.g. return to a performance in progress
     if (swOk) {
       // Song Catcher opens from its saved copy. When a newer version has been fetched in the
@@ -3934,7 +4001,7 @@
   // updateReady would stay frozen at their start-up values) instead of reading them live.
   Object.defineProperties(core, Object.getOwnPropertyDescriptors({
     $, uid, safeName, fmtClock, fmtDate, fmtTime, errName, notice, show, navigate, b64, unb64, download, deliver, shareAction, quoteList, plural,
-    store, txn, req, get db() { return db; }, get rec() { return Rec; }, get cur() { return cur; },
+    store, txn, req, leftKinds, keepLeft, dropLeft, get db() { return db; }, get rec() { return Rec; }, get cur() { return cur; },
     startRecording, openIdea, importAudio, renderHome, storedAudio, ctx, audioSession, stopPlayback, saveNow,
     exportBackup, exportSongCopy, checkFile, restoreFile, whenFree, defaultTitle, newIdea,
     get updateReady() { return updateReady; }, showUpdate,

@@ -181,8 +181,9 @@
   // screen never puts an older copy over something another screen saved meanwhile (a logged show,
   // a recording added from Capture, a "Copy checked" mark).
   let current = null, dirty = false, saveTimer = null, previewTimer = null, lastSongId = null, taps = [];
-  let storedRevision = null, localRevision = null, savePromise = null;
+  let storedRevision = null, localRevision = null, savePromise = null, savingRevision = null;
   const SONG_METADATA = new Set(['exportRequestedAt', 'exportRequestedKey', 'verifiedAt', 'verifiedKey', 'lastOpenedAt']);
+  C.leftKinds.songs = { revision: songRevision, meta: SONG_METADATA, name: 'title', prefix: 'song' };
   function songRevision(song) {
     return JSON.stringify(Object.keys(song).filter(k => !SONG_METADATA.has(k)).sort().map(k => [k, song[k]]));
   }
@@ -227,7 +228,7 @@
     const ok = await modal('Drop the draft on this screen?', s ? 'What you typed here since the other tab changed this song will be gone, and the saved song is shown instead. Download the recovery song first if you want to keep it.'
       : 'This song was removed in another tab. What is on this screen will be gone. Download the recovery song first if you want to keep it.', [{ label: 'Drop my draft', value: true, danger: true }, { label: 'Keep it here', value: false }]);
     if (!ok || current !== editor) return;
-    clearTimeout(saveTimer);
+    clearTimeout(saveTimer); C.dropLeft('songs', editor.id);
     if (s) { adoptStoredSong(s); fillWrite(); } else { current = null; dirty = false; lastSongId = null; await showSongs(); }
   }
   async function commitSong(editor, snapshot, revision, expectedRevision) {
@@ -237,7 +238,8 @@
         const songs = t.objectStore('songs'), r = songs.get(snapshot.id);
         r.onsuccess = () => {
           const latest = r.result;
-          if (!latest || songRevision(latest) !== expectedRevision) { conflict = true; return; }
+          const at = latest && songRevision(latest);
+          if (!latest || (at !== expectedRevision && at !== revision)) { conflict = true; return; } // (the same change already stored is no conflict)
           for (const k of SONG_METADATA) {
             if (Object.prototype.hasOwnProperty.call(latest, k)) snapshot[k] = latest[k];
             else delete snapshot[k];
@@ -250,6 +252,7 @@
       storedRevision = songRevision(snapshot);
       localRevision = revision;
       dirty = songRevision(editor) !== localRevision;
+      if (!dirty) C.dropLeft('songs', snapshot.id);
       $('#wSave').textContent = dirty ? 'Saving…' : '✓ Saved on this device';
       renderStatus();
       return true;
@@ -277,8 +280,9 @@
       }
       if (!dirty && !force) return true;
       const revision = songRevision(editor);
-      if (revision === localRevision) { dirty = false; $('#wSave').textContent = '✓ Saved on this device'; return true; }
-      savePromise = commitSong(editor, structuredClone(editor), revision, storedRevision).finally(() => { savePromise = null; });
+      if (revision === localRevision) { dirty = false; C.dropLeft('songs', editor.id); $('#wSave').textContent = '✓ Saved on this device'; return true; }
+      savingRevision = revision;
+      savePromise = commitSong(editor, structuredClone(editor), revision, storedRevision).finally(() => { savePromise = null; savingRevision = null; });
       if (!await savePromise) return false;
       force = false;
     }
@@ -752,7 +756,7 @@
       await songsStore.del(current.id);
     } catch (e) { C.notice(`Song Catcher could not delete “${title}” (${C.errName(e)}). The song and its attachments are still here.`, true); return; }
     for (const id of files) { try { await deleteFileUnlessUsed(id); } catch (e) {} }
-    closePractice();
+    closePractice(); C.dropLeft('songs', current.id);
     current = null; lastSongId = null;
     await showSongs();
   }
@@ -1062,7 +1066,11 @@
     });
   });
   C.onShow.push((v, why) => { if (why === 'checked' && v === 'write' && current) songsStore.get(current.id).then((s) => { if (s) { current.verifiedAt = s.verifiedAt; current.verifiedKey = s.verifiedKey; renderStatus(); } }); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && current) saveSong(); });
+  C.onLeaving.push((gone) => {
+    if (!current) return;
+    if (dirty && songRevision(current) !== localRevision) C.keepLeft('songs', current, [storedRevision, savingRevision], gone);
+    saveSong();
+  });
 
   /* Chords suggested on the Capture screen go into the spare lines of a song this idea belongs to
      (never into the draft: the writer decides what to use). */

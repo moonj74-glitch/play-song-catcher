@@ -1,0 +1,41 @@
+CHECKPOINT - Song Catcher 0.10.10 Archive Interface - GPT Codex - 2026-12-27
+Date: 2026-12-27 Arizona. GPT (Codex, exact serving model unavailable).
+Request: SC-20261227-ARCHIVE-INTERFACE-01; Jason's direct order in Codex conversation 01a2ba4b-6f7c-7e02-8428-4a1e88c87dbf: connect the local adapter to Song Catcher's interface, test one cleared archive recording, protect originals and saves, update the box.
+Project: Song Catcher, existing private-source owner. One isolated candidate only; no competing changes to the owner's branch.
+Input: prior DESIGN AND CHECKPOINT - Song Catcher Local AI Archive Bridge - GPT Codex - 2026-12-27.txt (id:7tkkExIyD0AAAAAAAAS5XA), Muse readback, and Dot's Archive pickup. Private baseline 9a1632180f0be634d7b9631e13d2d000ab3a3746 on claude/20261226-song-catcher-0109 verified unchanged from GitHub and original local Windows checkout. Published receipt remains Song Catcher 0.10.9 at play repo cc2421627bd2e9a494cf971a49a6a9408e901a30.
+
+DELIVERED
+Isolated candidate C:\Users\jason\iCloudDrive\AAA VIdeo Games\Song Catcher 0.10.9 Batch Bridge Candidate; app version 0.10.10-draft-archive-import; local batch adapter 1.0.1 (accepts 1.0.0 results in the interface). Existing Web database schema remains version 2; no migration, release, merge, provider upload or paid use.
+The real Write screen now has Local archive analysis. It imports the local analysis.json with checksum/schema/source-cue validation, shows editable chord times/names and editable melody pitch/times, exposes draft facts and review flags, shows a timed chart and preserves supplied lyric/transcript wording. Verified word onsets align to edited candidates; uncertain timing preserves supplied text without guessed alignment. The user may select the matching original WAV for audition, SHA-256 checked, and seek by row. In-page audio is read-only and limited to 128 MiB; longer original sources can be played locally using the shown cue.
+Saving after confirmation appends a separate draft version and local review JSON/text attachments and draft MIDI when explicit tempo/key/meter and notes support it. Current song title, original writing draft, performance version, credits and recording links remain intact. One transaction saves version and attachments; readback verifies bytes; exact same corrected result cannot duplicate. Cross-tab conflict, cancellation and simulated quota failure leave existing data intact and the preview available. The saved review copy retains source identity, cue and fingerprints and edit provenance but omits absolute source path/raw private locator. No status marks machine candidates as human-approved; no archive audio is kept in the app.
+The single-recording pilot harness is tests/e2e-archive-pilot.js. It requires one explicit authorized source job and a clearance receipt reference, runs the existing local adapter and selected-file importer in a disposable browser context, blocks outside network access, preserves source hash, compares supplied timed references only if available, and emits only counts, coverage, provenance and flags. It passed with a synthetic source and all 4 independently specified chord comparisons matching.
+
+CHANGED FILES / RECORD
+Application changed: song-catcher/app.js, index.html, library.js, style.css, sw.js; added song-catcher/archive-import.js. All other 10 original app files match the baseline exactly. Final cache stamp 81d09b30c2af. Source checkout remained clean.
+Local adapter tools/song-catcher-batch.js now preserves exact optional supplied untimed transcript/lyrics in JSON/chart. package.json/package-lock.json reflect 0.10.10 draft. Registered tests/e2e-archive-import.js; new tests/e2e-archive-pilot.js; enhanced tests/test-batch.js; tests/run-all.js; docs/ARCHIVE_INTERFACE.md and docs/ARCHIVE_BATCH.md document invocation and workflow. Earlier synthetic adapter, test amendments and design record remain in the candidate.
+
+Final SHA-256 of key files:
+archive-import.js CE6A09A072CC7CE52B647742DC5FDAD2755F87D162C6D2BE4C85CFB233010436
+library.js C82A9F4482F5E72BAF85429487651D543DF7D81C359BC3730EF26B5AE83837C6
+index.html 8765320457161E1097BB9766D9AFD6D2E3F854E7945655E337F7BB5C84A50B00
+sw.js DF37369DD8611F64311CDC0D7ED6D0AFF512B36C0263131CC293098225F32397
+song-catcher-batch.js 8EB91EA609C06EA36AFE7D1C3F349255D850D6C79FCF474EE024616E08A4ED0D
+e2e-archive-import.js 9E7D94D3B3BB4B7B5AA679877BD03BC1A66977549F6CB083FDBCC9AFA96841EF
+e2e-archive-pilot.js 0664AAA789691BFD43B08DCE77D2B06EC974E080DB47DF360EA364F4934C55DE
+
+ACTUAL TESTS
+Windows, Node v26.13.1, existing Playwright/Chromium local environment, synthetic source/audio/text and disposable browser profiles:
+Full unit run 470 checks (includes 23 adapter). Browser relevant regression suite 161 checks (phone-layout 2, release-workflow 10, suite 48, a11y 51, editor-conflict 7, library-conflict 5, attachment-order 10, paid-check 28). Final focused archive import/pilot integration run 31 checks, plus direct file launch 1. Actual old-to-new service worker upgrade and offline failure protection 5 checks. Total 668 distinct final checks, 0 failures. Prior 785 and 1,393 reports are separate evidence, not added. Final test includes real adapter result import, edited chords and notes, verified supplied text, unaligned text separately, read-only source audition and seek, output checksums, MIDI identity, draft/recording preservation, quota rollback, cancelled save, exact repeat skip, stale-tab conflict, fresh-profile backup restore, phone-size layout, and synthetic single-recording pilot 4/4 timed reference matches.
+Test commands:
+  node tests/run-all.js --unit
+  node tests/run-all.js --browser e2e-archive-import e2e-phone-layout e2e-release-workflow e2e-suite e2e-a11y e2e-editor-conflict e2e-library-conflict e2e-attachment-order e2e-paid-check
+  node tests/run-all.js --browser e2e-archive-import file-test
+  SC_OLD_ROOT set to exact 0.10.9 checkout song-catcher; node tests/e2e-sw-upgrade.js
+All runtime uses existing local dependencies, no new installs.
+
+REAL ARCHIVE RECORDING PILOT: PENDING EXACT CLEARANCE
+The Archive pickup explicitly calls for the Claude PC/WIP owner to identify one already-cleared source with custody, source SHA/cues and known lyric/chart. Online checks of the recent Archive box reveal no exact source/clearance receipt. The request REQUEST - One cleared Song Catcher archive pilot - GPT Codex - 2026-12-27.txt was filed in Archive Inbox and full online body verified, id:7tkkExIyD0AAAAAAAAS5zg. Pending that exact selection, no real archive recording, real lyric/transcript, original save or actual performance-version data was opened, copied, processed or altered. One-recording local pilot harness fully verified with synthetic sample. Once a matched clearance is filed, run:
+  node tests/e2e-archive-pilot.js "<one cleared local manifest.json>" "<private nonsynced local output directory>"
+Use the existing Playwright installation; manifest requires exactly one job, source hash, clearanceReference, optional verified cue and supplied transcript/known timed chart. It performs isolated local UI verification, records actual output count/coverage and source unchanged. Claims of musical accuracy require a verified reference or human ear. No raw recording or transcript outputs in shared boxes.
+
+STATE: interface integration and all scoped synthetic verification COMPLETE as an isolated private draft, not a production release. Real pilot OPEN pending exact cleared source receipt; owner integration and human acceptance/release remain distinct. No timer, external send, spending, public action or original change.

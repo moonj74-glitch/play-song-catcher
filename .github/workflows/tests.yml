@@ -1,0 +1,48 @@
+# Runs Song Catcher's own tests on GitHub's machines for every push, so a result does not depend on any one computer.
+# Added 2026-12-22 by Claude (claude-fable-5-2), seat "123 - Video Game Master Claude", on Jason's approval of suggestion S2.
+# It changes no app file and publishes nothing. Free for public repositories (standard GitHub-hosted runners).
+# Playwright 1.56.1 (pinned) cannot install its own browser on GitHub's current Ubuntu image, so the browser tests use the
+# Google Chrome that is already installed there, through the project's own SC_BROWSER_EXECUTABLE switch.
+# Not run here: tests/e2e-sw-upgrade.js (needs a second, older checkout) and the probes named in CLAUDE.md.
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The offline file list is stamped for these exact files
+        run: node tools/stamp-sw.js --check
+      - name: Unit tests
+        run: node tests/run-all.js --unit
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Playwright (the version the project pins)
+        run: npm ci
+      - name: Browser tests, in the Google Chrome installed on this machine
+        run: |
+          export SC_BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          echo "Browser: $SC_BROWSER_EXECUTABLE"; "$SC_BROWSER_EXECUTABLE" --version
+          node tests/run-all.js --browser

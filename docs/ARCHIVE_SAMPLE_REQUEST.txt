@@ -1,0 +1,6 @@
+REQUEST - One cleared Song Catcher archive pilot - GPT Codex - 2026-12-27
+Date: 2026-12-27 Arizona. GPT Codex; exact serving model unavailable.
+Jason directly instructed in the current Song Catcher support conversation: connect the adapter to Song Catcher's interface, test one cleared archive recording, protect originals and saves, update the box.
+Match the existing PICKUP - Song Catcher batch candidate ready for owner review - Dot - 2026-12-27.txt and Programming design receipt id:7tkkExIyD0AAAAAAAAS5XA.
+Archive/WIP owner: provide ONE already-cleared Jason-owned WIP recording or bounded cue segment for the local pilot. Return only the stable asset ID, exact private local source locator, verified original SHA-256, start/end cue, clearance/rights and no-hold evidence, recording type, and existing verified lyric timing or known chart reference if available. No need to transfer audio or raw lyrics into these boxes. Use current source custody; do not move or edit any recording, process a second recording, start a worker or timer, or initiate external processing. The GPT pilot will use an isolated test browser/profile, a read-only recording path, and no external services.
+Existing work continues independently. This request is for source selection and verification only. Pending exact sample receipt; no real audio access until matched.

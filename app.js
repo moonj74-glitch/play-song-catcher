@@ -1,7 +1,7 @@
 /* Song Catcher — Stage 1 prototype app. No build step, no dependencies. */
 (() => {
   'use strict';
-  const VERSION = '0.10.13-draft-words-kept';
+  const VERSION = '0.10.15-draft-archive-and-words';
   const $ = (s) => document.querySelector(s);
   /* What the other parts of the app (library.js, perform.js) can use and hook into. */
   const core = {
@@ -3504,7 +3504,7 @@
         audioSha256: st.sha, audioName: au.name, audioBytes: au.buf.byteLength, now: Date.now(), appVersion: VERSION,
         program: INSTRUMENTS[instr()].gm });
       deliver(pkg.blob, safeName(cur.idea.title) + ' - Lane 2 notation draft.zip',
-        'Notation draft download requested: chord sheet, lead and full single-line MusicXML, and melody-only MIDI. Accuracy is DO NOT KNOW until listening and Penny’s or another human reader’s review.', true);
+        'Notation draft download requested: chord sheet, lead and full single-line MusicXML, and melody-only MIDI. Accuracy is DO NOT KNOW until listening and a human reader’s review.', true);
     } catch (e) {
       notice(e instanceof window.SongSuite.PendingAnalysisError ? e.message + ' Enter them in the Suite card; automatic chord-card guesses are not used.' : 'Notation package was not created: ' + errName(e), true);
     }

@@ -172,7 +172,7 @@
       chords: { status: chordStatus, segments: suite.chords, humanVerified: false, accuracy: 'DO_NOT_KNOW' },
       structure: { status: 'PENDING_ANALYSIS', sections: [], note: 'No song sections were invented' },
       notationReview: { status: 'DO_NOT_KNOW', humanVerified: false, humanReader: null,
-        required: 'Penny or another human notation reader must check the outputs against the recording before they are called done' }
+        required: 'A human notation reader must check the outputs against the recording before they are called done' }
     };
   }
 
@@ -189,7 +189,7 @@
     return 'Song Catcher Suite ' + kind + ' — local draft package\n' +
       'Built by the Song Catcher Suite module authored by Vibe Computer Code, 2026-12-18.\n\n' +
       'No network or paid API was used. Tempo and key are included only when explicitly supplied with provenance; pending fields are not guesses.\n' +
-      'Melody, chords, rhythm and structure are drafts. Accuracy is DO NOT KNOW until listening and human notation review (Penny first) are complete.\n' +
+      'Melody, chords, rhythm and structure are drafts. Accuracy is DO NOT KNOW until listening and human notation review are complete.\n' +
       'Notation scope is single-line melody plus optional chords, not a note-perfect multipart transcription of a dense mix.\n' +
       'MusicXML rhythm is rounded to sixteenth notes. MIDI contains the melody only. Original audio, when included, is byte-for-byte unchanged.\n' +
       'Lyric-timer, RCC, Suno and video tools remain separate; this package only supplies handoff data.\n';
@@ -318,7 +318,7 @@
     }
     lines.push('Playing directions: PENDING — Jason or the player must confirm tempo feel, chord choices and sections.',
       'Melody notation and MIDI are separate files in this package. Rhythm is rounded to sixteenth notes in MusicXML.',
-      'Review: Penny or another human notation reader must check against the recording before this is called done.');
+      'Review: a human notation reader must check against the recording before this is called done.');
     return lines.join('\n') + '\n';
   }
 

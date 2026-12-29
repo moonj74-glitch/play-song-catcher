@@ -351,7 +351,7 @@
       <button id="suiteNotation">Download notation package (Lane 2)</button>
       <button id="suiteUseFsChords">Use full-song chord track as draft</button>
     </div>
-    <p class="muted small">Lane 1 includes the untouched recording and notes/chords JSON. Lane 2 needs explicit tempo and key, then makes a plain chord sheet, lead MusicXML, full single-line MusicXML and melody-only MIDI. Every output is a draft: accuracy is DO NOT KNOW until listening and Penny’s or another human reader’s notation review. This is not a multipart transcription of a dense mix.</p>
+    <p class="muted small">Lane 1 includes the untouched recording and notes/chords JSON. Lane 2 needs explicit tempo and key, then makes a plain chord sheet, lead MusicXML, full single-line MusicXML and melody-only MIDI. Every output is a draft: accuracy is DO NOT KNOW until listening and a human reader’s notation review. This is not a multipart transcription of a dense mix.</p>
   </section>
 
   <section class="card">
@@ -434,6 +434,23 @@
       </div>
       <p id="wPerfVersion" class="perf-version"></p>
       <div id="wVersions"></div>
+    </section>
+
+    <section class="card" id="archiveImportCard">
+      <h2>Local archive analysis</h2>
+      <p class="muted small">Choose an analysis.json produced by the local Song Catcher batch adapter. Review the chord and melody candidates, optionally audition the matching original, and save your corrections as a separate draft version.</p>
+      <label class="button">Choose analysis JSON<input id="archiveAnalysisFile" type="file" accept=".json,application/json" class="sr-only"></label>
+      <p id="archiveStatus" class="muted small" role="status" aria-live="polite">Choose the local analysis.json file to preview a draft.</p>
+      <div id="archiveReview" hidden>
+        <p id="archiveSummary"></p><p id="archiveFacts" class="muted small"></p><p id="archiveFlags" class="muted small"></p>
+        <label class="button">Choose matching original WAV for listening<input id="archiveAudioFile" type="file" accept=".wav,audio/wav,audio/x-wav" class="sr-only"></label>
+        <audio id="archiveAudio" controls preload="metadata" hidden aria-label="Verified original audio for read-only listening"></audio>
+        <h3>Chord candidates</h3><div id="archiveChordRows" class="archive-rows"></div><div id="archiveChordPages" class="buttons archive-pages"></div>
+        <details><summary>Melody notes</summary><div id="archiveNoteRows" class="archive-rows"></div><div id="archiveNotePages" class="buttons archive-pages"></div></details>
+        <h3>Draft lyric and chord chart</h3><pre id="archiveChart" class="raw archive-chart" aria-label="Draft chart preview"></pre>
+        <p id="archiveMidiStatus" class="muted small"></p>
+        <div class="buttons"><button id="archiveSave" class="primary" type="button">Save as separate draft version</button><button id="archiveDiscard" type="button">Close preview</button></div>
+      </div>
     </section>
 
     <details class="card">
@@ -591,6 +608,7 @@
 <script src="suite.js"></script>
 <script src="tuner.js"></script>
 <script src="app.js"></script>
+<script src="archive-import.js"></script>
 <script src="library.js"></script>
 <script src="perform.js"></script>
 </body>

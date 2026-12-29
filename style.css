@@ -424,3 +424,11 @@ dialog:not([open]) { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ptime { min-height: 1.3em; margin: 2px 0 6px; }
 .pstop { margin-top: 12px; justify-content: flex-end; }
+
+/* Selected local archive analysis: review without changing the writing draft. */
+#archiveAudio{display:block;width:100%;margin:.65rem 0} #archiveAudio[hidden]{display:none}
+.archive-rows{display:grid;gap:.45rem;margin:.5rem 0;max-height:30rem;overflow-y:auto}
+.archive-review-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px}
+.archive-review-row label{display:grid;gap:.2rem;min-width:0;font-size:.85rem}.archive-review-row input{width:100%;min-width:0}
+.archive-review-row .buttons{grid-column:1/-1;margin:0}.archive-pages{align-items:center}.archive-chart{max-height:15rem;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:400px){.archive-review-row{grid-template-columns:repeat(2,minmax(0,1fr))}.archive-review-row label:last-of-type{grid-column:1/-1}}

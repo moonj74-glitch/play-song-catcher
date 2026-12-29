@@ -182,6 +182,7 @@
   // a recording added from Capture, a "Copy checked" mark).
   let current = null, dirty = false, saveTimer = null, previewTimer = null, lastSongId = null, taps = [];
   let storedRevision = null, localRevision = null, savePromise = null, savingRevision = null;
+  let archiveImport = null;
   const SONG_METADATA = new Set(['exportRequestedAt', 'exportRequestedKey', 'verifiedAt', 'verifiedKey', 'lastOpenedAt']);
   C.leftKinds.songs = { revision: songRevision, meta: SONG_METADATA, name: 'title', prefix: 'song' };
   function songRevision(song) {
@@ -309,6 +310,7 @@
     $('#wTempo').value = s.tempo == null ? '' : s.tempo;
     $('#wSave').textContent = '✓ Saved on this device';
     renderPreview(); renderVersions(); renderArrangements(); renderWriters(); renderRecordings(); renderFiles(); renderHistory(); renderStatus();
+    if (archiveImport) archiveImport.bind(s.id);
   }
   function renderPreview() {
     if (!current) return;
@@ -992,8 +994,83 @@
     return saved;
   }
 
+  /* Save the reviewed analysis as a separate version plus attachments in one transaction.
+     The existing writing draft, audio links, and performance choice are never replaced. */
+  async function saveArchiveDraft(songId, result) {
+    const editor = current;
+    if (!editor || editor.id !== songId || !await saveSong()) return false;
+    const approved = await modal("Save archive review?", "Add this candidate as a separate draft version of " + editor.title + " with its local review files? The existing writing draft, original recordings and performance version will be kept.", [{ label: "Save separate version", value: true, primary: true }, { label: "Cancel", value: false }]);
+    if (!approved || current !== editor || !await saveSong()) return false;
+    const versionId = "archive_" + result.key;
+    const now = Date.now(), name = "Archive draft " + result.review.assetId.slice(0, 80);
+    const idKey = SC.sha256(new TextEncoder().encode(editor.id + ":" + result.key));
+    const record = (suffix, name, bytes, mime) => {
+      const buf = bytes.slice().buffer;
+      return { id: "archive_file_" + idKey + "_" + suffix, songId, name, mime, size: buf.byteLength,
+        crc: SC.crc32(new Uint8Array(buf)), buf, addedAt: now, role: "attachment" };
+    };
+    const prefix = "Archive draft " + result.key.slice(0, 12);
+    const encoder = new TextEncoder();
+    const files = [record("json", prefix + " review.json", encoder.encode(JSON.stringify(result.review, null, 2) + "\n"), "application/json"),
+      record("chart", prefix + " chart.txt", encoder.encode(result.textChart), "text/plain")];
+    if (result.midi) files.push(record("midi", prefix + " melody.mid", result.midi, "audio/midi"));
+    const version = { id: versionId, at: now, label: name, text: result.chart };
+    const verify = async () => {
+      const saved = await songsStore.get(songId);
+      if (!saved || !saved.versions.some(v => v.id === versionId && v.text === version.text) || files.some(f => !saved.attachmentIds.includes(f.id))) return false;
+      for (const f of files) {
+        const stored = await C.store.get("files", f.id);
+        if (!stored || stored.songId !== songId || stored.size !== f.size || SC.sha256(new Uint8Array(stored.buf)) !== SC.sha256(new Uint8Array(f.buf))) return false;
+      }
+      return true;
+    };
+    if (editor.versions.some(v => v.id === versionId)) {
+      if (await verify()) return true;
+      throw new Error("An existing archive version differs or is incomplete. It was preserved for review.");
+    }
+    const history = { id: L.newId("h"), at: now, kind: "version", text: "Added separate archive review draft; existing writing and performance versions retained." };
+    const next = structuredClone(editor);
+    next.versions.push(version); next.attachmentIds.push(...files.map(f => f.id)); next.history.push(history); next.updatedAt = now;
+    L.boundedRecord(next);
+    const expectedRevision = storedRevision;
+    const commit = async () => {
+      let conflict = false, committed = false, writeFailure = null;
+      try {
+        await C.txn(["songs", "files"], t => {
+          const songs = t.objectStore("songs"), r = songs.get(songId);
+          r.onsuccess = () => {
+            const latest = r.result;
+            if (!latest || songRevision(latest) !== expectedRevision) { conflict = true; return; }
+            for (const k of SONG_METADATA) {
+              if (Object.prototype.hasOwnProperty.call(latest, k)) next[k] = latest[k]; else delete next[k];
+            }
+            try { files.forEach(f => t.objectStore("files").add(f)); songs.put(next); }
+            catch (error) { writeFailure = error; try { t.abort(); } catch (_) {} }
+          };
+        });
+        if (conflict) throw new Error("The song changed in another tab. The archive preview is still here; reload the saved song before retrying.");
+        committed = true;
+        if (!await verify()) throw new Error("The archive transaction finished but its readback was not verified. Reload the saved song before retrying.");
+        if (current === editor) {
+          // Keep any writing edits made while this transaction was pending; normal saving resumes from the committed revision.
+          editor.versions.push(version); editor.attachmentIds.push(...files.map(f => f.id)); editor.history.push(history);
+          editor.updatedAt = Math.max(editor.updatedAt || 0, now);
+          storedRevision = songRevision(next); localRevision = storedRevision;
+          dirty = songRevision(editor) !== localRevision;
+          $("#wSave").textContent = dirty ? "Saving…" : "✓ Saved on this device";
+          renderVersions(); renderFiles(); renderHistory(); renderStatus();
+          if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(saveSong, 400); }
+        }
+        return true;
+      } catch (e) { C.notice((committed ? "Archive save not confirmed: " : "Archive draft not saved: ") + C.errName(writeFailure || e), true); return false; }
+    };
+    savePromise = commit().finally(() => { savePromise = null; });
+    return await savePromise;
+  }
+
   /* ================= wiring ================= */
   C.onWire.push(() => {
+    archiveImport = window.SCArchiveImport.mount(saveArchiveDraft);
     $('#newSong').onclick = () => newSong();
     $('#writeNew').onclick = () => newSong();
     $('#writePick').onclick = () => C.navigate('songs');
@@ -1051,10 +1128,11 @@
   });
   C.tabs.songs = showSongs;
   C.tabs.write = (id) => showWrite(id);
-  C.beforeLeave = async () => { if (current && !await saveSong()) return false; stopPlayer(); return true; };
+  C.beforeLeave = async () => { if (current && !await saveSong()) return false; if (archiveImport) archiveImport.pause(); stopPlayer(); return true; };
   C.beforeReload = () => saveSong();
   C.onOpenIdea.push(renderIdeaSong);
-  C.onRecordStart.push(() => { if (!scratchStarting) pendingScratch = null; }); // an ordinary recording is never a scratch take
+  C.onShow.push(v => { if (v !== 'write' && archiveImport) archiveImport.pause(); });
+  C.onRecordStart.push(() => { if (archiveImport) archiveImport.pause(); if (!scratchStarting) pendingScratch = null; }); // an ordinary recording is never a scratch take
   C.onRecorded.push(async (idea) => {
     if (!pendingScratch) return;
     const id = pendingScratch;

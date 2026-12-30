@@ -143,6 +143,10 @@ The project guide includes the continuation notes and remaining roadmap. Real iP
 
 With Node.js and npm installed, run `npm ci`, then `npx playwright install chromium --only-shell`, then `npm test`. If the pinned shell is unavailable, `SC_BROWSER_EXECUTABLE` may point to an installed Chrome/Chromium binary; the final Windows run used that override with Chrome 159.0.8154.112 (Vibe Computer Code, 2026-12-18). The app itself needs none of these tools or dependencies. Tests use fictional songs and synthetic audio. `npm run test:unit` runs without a browser.
 
+### One sound file in, playable files out (for a person or an AI with a command line)
+
+`node tools/listen.js "my song.wav" "new folder"` writes `melody.mid`, `tab.txt`, `chords.txt`, `sheet music.musicxml`, `notes.json` and `READ ME FIRST.txt`. Add `--band` for a finished song (notes from the voice in the middle, chords from the rest), `--tempo 96` and `--key "G major"` when they are known, `--json` for a program. It uses the app's own engine, reads the sound file only, sends nothing anywhere and never writes over a folder. It needs ffmpeg. The result is a first draft: a person has to listen and correct it. Checks: `node tests/test-listen.js`.
+
 ### Local archive batch and Song Catcher interface candidate (0.10.10 draft)
 
 See [the offline adapter contract](docs/ARCHIVE_BATCH.md) and the [local AI bridge design and verification](docs/LOCAL_AI_BRIDGE_DESIGN.txt). Run `node tests/test-batch.js` for the synthetic adapter checks. The candidate includes the [archive import and review interface](docs/ARCHIVE_INTERFACE.md). The deployed browser app and save schema are unchanged.
